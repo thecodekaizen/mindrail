@@ -55,6 +55,36 @@ export const TOPIC_GROUPS: TopicGroup[] = [
     ],
   },
   {
+    id: 'ai-infra',
+    label: 'AI infrastructure & platform',
+    topics: [
+      t('llm-inference', 'LLM inference'),
+      t('model-serving', 'Model serving'),
+      t('gpu-computing', 'GPUs & accelerators'),
+      t('inference-optimization', 'Inference optimization'),
+      t('vector-search', 'Embeddings & vector search'),
+      t('ai-evaluation', 'AI evaluation'),
+      t('ai-observability', 'AI observability'),
+      t('ai-platform', 'AI platform engineering'),
+      t('ai-safety-guardrails', 'Guardrails & AI security'),
+    ],
+  },
+  {
+    id: 'data-eng',
+    label: 'Data engineering',
+    topics: [
+      t('data-pipelines', 'Data pipelines (ETL/ELT)'),
+      t('stream-processing', 'Stream processing'),
+      t('event-streaming', 'Kafka & event streaming'),
+      t('data-modeling', 'Data modelling'),
+      t('data-warehousing', 'Warehouses & lakes'),
+      t('olap', 'OLAP & analytics engines'),
+      t('sql', 'SQL & query optimization'),
+      t('distributed-processing', 'Spark & distributed processing'),
+      t('data-quality', 'Data quality & lineage'),
+    ],
+  },
+  {
     id: 'interview',
     label: 'Interview preparation',
     topics: [

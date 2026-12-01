@@ -5,6 +5,9 @@ import { EditionIndexSchema, EditionSchema, LatestSchema, SCHEMA_VERSION, format
 import { toIndexEntry } from '../../src/lib/edition';
 import { editionPath } from '../../src/lib/dates';
 import { deepEqual } from '../../src/features/dsa/deepEqual';
+import { ALL_TOPIC_IDS } from '../../src/lib/topics';
+
+const KNOWN_TOPICS = new Set(ALL_TOPIC_IDS);
 
 export const ROOT = resolve(import.meta.dirname, '../..');
 export const CONTENT = join(ROOT, 'content');
@@ -90,6 +93,7 @@ export function editorialChecks(edition: Edition, where: string, report: Report,
   const types = new Set(edition.sections.map((s) => s.type));
   for (const t of ['concept', 'dsa'] as const) if (!types.has(t)) report.warnings.push(`${where}: no ${t} section`);
   for (const s of edition.sections) {
+    for (const tag of s.tags) if (!KNOWN_TOPICS.has(tag)) report.errors.push(`${where} ${s.id}: unknown tag "${tag}" (use an id from src/lib/topics.ts)`);
     for (const src of s.sources) {
       if (src.publishedAt && src.publishedAt > today) report.errors.push(`${where} ${s.id}: source "${src.title}" has a future publication date`);
       if (/[?&]utm_/.test(src.url)) report.warnings.push(`${where} ${s.id}: source URL has tracking parameters: ${src.url}`);

@@ -20,6 +20,19 @@ describe('pipeline validation', () => {
     expect(r.errors.join('\n')).toMatch(/expected 99/);
   });
 
+  it('accepts the new AI-infrastructure and data-engineering topics and rejects unknown tags', () => {
+    const raw = sampleEditionRaw();
+    const [first, second] = raw.sections as { tags: string[] }[];
+    first!.tags = ['llm-inference', 'stream-processing'];
+    let r = fresh();
+    validateEditionValue(raw, 'sample', r);
+    expect(r.errors).toEqual([]);
+    second!.tags = ['kv-cachee'];
+    r = fresh();
+    validateEditionValue(raw, 'sample', r);
+    expect(r.errors.join('\n')).toMatch(/unknown tag "kv-cachee"/);
+  });
+
   it('catches an infinite loop in a solution via timeout', () => {
     const raw = sampleEditionRaw();
     const dsa = raw.sections.find((s) => s.type === 'dsa') as { solution: { code: string } };
