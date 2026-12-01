@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="MINDRAIL: a free daily technical learning newspaper. Concepts, DSA, system design and brain games for your commute." />
     <meta name="theme-color" content="#f6f1e7" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MINDRAIL" />
+    <meta property="og:title" content="MINDRAIL: your daily technical newspaper" />
+    <meta property="og:description" content="One technical theme a day: an interactive concept, a DSA problem with tests, a system design lab, briefs and brain games. Free, no account." />
+    <meta property="og:image" content="https://mindrail-pi.vercel.app/icons/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -19,7 +25,11 @@
   </head>
   <body>
     <div id="root"></div>
-    <noscript>MINDRAIL needs JavaScript to render its interactive editions.</noscript>
+    <noscript>
+      <h1>MINDRAIL</h1>
+      <p>A free daily technical learning newspaper: one theme a day with an interactive concept, a DSA problem with tests, a system design lab, engineering briefs, a tech radar and short brain games. Progress stays in your browser.</p>
+      <p>The interactive editions need JavaScript. The raw edition data is at <a href="/content/latest.json">/content/latest.json</a>.</p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

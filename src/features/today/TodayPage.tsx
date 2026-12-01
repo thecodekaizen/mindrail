@@ -21,7 +21,7 @@ function greeting(name: string) {
 export function TodayPage() {
   const state = useEdition();
   const { latest } = useEditions();
-  const { data } = useStore();
+  const { data, setPrefs } = useStore();
   useDocumentTitle('');
 
   const ranked = useMemo(() => {
@@ -43,6 +43,7 @@ export function TodayPage() {
   const e = state.edition;
   const r = ranked!;
   const today = localDay();
+  const isToday = e.date === today;
   const { done, total } = editionProgress(e, data);
   const resume = data.commute?.date === e.date && data.commute.step > 0 ? data.commute : null;
   const planMinutes = r.plan.reduce((a, s) => a + s.minutes, 0);
@@ -51,12 +52,12 @@ export function TodayPage() {
 
   return (
     <div className="page">
-      {(e.date < today || state.source === 'device') && (
+      {state.source === 'device' && (
         <div className="banner banner-info" role="status">
-          <Icon name="clock" size={18} />
+          <Icon name="offline" size={18} />
           <span>
-            {e.date < today ? <>Today's edition hasn't been published yet, so this is the most recent one ({formatLongDate(e.date)}). </> : null}
-            {state.source === 'device' && <>Showing the copy saved on this device{problem ? ' because the network copy could not be loaded' : ''}.</>}
+            Showing the copy saved on this device
+            {problem ? ' because the network copy could not be loaded' : ''}.
           </span>
         </div>
       )}
@@ -69,44 +70,57 @@ export function TodayPage() {
 
       <header className="masthead">
         <div>
-          <h1>Today's Edition</h1>
+          {/* Only today's file is "today's edition"; an older one is labelled with its date. */}
+          <h1>{isToday ? "Today's Edition" : 'Latest edition'}</h1>
           <Swash />
           <p className="dek" style={{ marginTop: 14 }}>
-            {greeting(data.prefs.name)} {formatLongDate(e.date)}.
+            {greeting(data.prefs.name)} {isToday ? `${formatLongDate(e.date)}.` : `Published ${formatLongDate(e.date)}. Today's edition isn't out yet.`}
           </p>
         </div>
         <MastheadArt className="masthead-art" />
       </header>
 
-      <section className="headline-block" aria-labelledby="headline">
-        <div className="row" style={{ marginBottom: 10 }}>
-          <span className="chip chip-accent">{e.theme}</span>
-          <span className="meta">
-            <span>
-              <Icon name="clock" size={14} /> About {e.sections.reduce((a, s) => a + s.estimatedMinutes, 0)} min in total
+      {/* On phones the commute card moves above the dek so "where do I start" is on the first screen. */}
+      <div className="lead">
+        <section className="headline-block" aria-labelledby="headline">
+          <div className="row" style={{ marginBottom: 10 }}>
+            <span className="chip chip-accent">{e.theme}</span>
+            <span className="meta">
+              <span>
+                <Icon name="clock" size={14} /> About {e.sections.reduce((a, s) => a + s.estimatedMinutes, 0)} min in total
+              </span>
             </span>
-          </span>
-        </div>
-        <h2 id="headline">{e.headline}</h2>
-        <p className="dek">{e.dek}</p>
-      </section>
+          </div>
+          <h2 id="headline">{e.headline}</h2>
+        </section>
+        <p className="dek lead-dek">{e.dek}</p>
 
-      <section className="session-bar" aria-label="Commute session">
-        <span className="session-icon">
-          <Icon name="train" size={34} />
-        </span>
-        <div>
-          <h3>{resume ? 'Pick up where you left off' : `Your ${data.prefs.minutes}-minute commute session`}</h3>
-          <p>
-            {resume
-              ? `Step ${resume.step + 1} of ${r.plan.length}. Your place is saved on this device.`
-              : `${r.plan.length} steps (concept, interactive, challenge, recall, recap), about ${planMinutes} minutes, no distractions.`}
-          </p>
-        </div>
-        <Link to="/commute" className="btn btn-accent">
-          <Icon name="play" size={18} /> {resume ? 'Resume session' : 'Start commute'}
-        </Link>
-      </section>
+        <section className="session-bar" aria-label="Commute session">
+          <span className="session-icon">
+            <Icon name="train" size={34} />
+          </span>
+          <div>
+            <h3>{resume ? 'Pick up where you left off' : 'Your commute session'}</h3>
+            <p>
+              {resume
+                ? `Step ${resume.step + 1} of ${r.plan.length}. Your place is saved on this device.`
+                : `${r.plan.length} steps: concept, interactive, challenge, recall, recap. About ${planMinutes} minutes.`}
+            </p>
+            {!resume && (
+              <div className="session-length" role="group" aria-label="Session length">
+                {([10, 15, 25] as const).map((m) => (
+                  <button key={m} type="button" aria-pressed={data.prefs.minutes === m} onClick={() => setPrefs({ minutes: m })}>
+                    {m === 10 ? 'Quick 10' : m === 25 ? 'Deep 25' : '15'} min
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <Link to="/commute" className="btn btn-accent">
+            <Icon name="play" size={18} /> {resume ? 'Resume session' : 'Start commute'}
+          </Link>
+        </section>
+      </div>
 
       {matchedTracks.length > 0 && (
         <div className="row" style={{ margin: '14px 0 0', fontSize: 14 }}>
