@@ -42,7 +42,11 @@ export function SettingsPage() {
   const onFile = async (file: File) => {
     try {
       const res = importBackup(JSON.parse(await file.text()));
-      setMsg(res.ok ? { kind: 'ok', text: 'Backup restored. Your previous local data on this device was replaced.' } : { kind: 'err', text: res.error });
+      setMsg(
+        res.ok
+          ? { kind: 'ok', text: res.added ? `Backup combined with this device: ${res.added} finished item${res.added === 1 ? '' : 's'} added. Nothing here was removed.` : 'Backup combined with this device. Nothing new to add, and nothing here was removed.' }
+          : { kind: 'err', text: res.error },
+      );
     } catch {
       setMsg({ kind: 'err', text: "That file isn't valid JSON." });
     }
@@ -109,7 +113,7 @@ export function SettingsPage() {
         <div className="callout callout-note" style={{ marginBottom: 16 }}>
           {sync.code
             ? 'Your progress is stored in this browser and synced, encrypted, to your other linked devices. A backup file is still a good idea.'
-            : 'Your progress is stored in this browser on this device. Without sync it may be lost if browser or site data is cleared. Turn on sync or export a backup to keep it.'}
+            : 'Your progress is stored in this browser on this device. Without sync it may be lost if browser or site data is cleared. Export a backup to keep it, or to move it to another device.'}
         </div>
         <dl className="terms" style={{ fontSize: 14.5, marginBottom: 16 }}>
           <dt>Storage</dt>
@@ -134,7 +138,7 @@ export function SettingsPage() {
           <button type="button" className="btn" onClick={download}>
             <Icon name="download" size={18} /> Export backup
           </button>
-          <button type="button" className="btn" onClick={() => fileRef.current?.click()} disabled={!!sync.code} title={sync.code ? 'Turn off sync on this device to import a backup' : undefined}>
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
             <Icon name="upload" size={18} /> Import backup
           </button>
           <input
@@ -149,11 +153,9 @@ export function SettingsPage() {
             }}
           />
         </div>
-        {sync.code && (
-          <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
-            Importing replaces local data, so it's available while sync is off on this device.
-          </p>
-        )}
+        <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
+          To move progress between devices: export here, send the file to the other device, and import it there. Importing combines the two; nothing on that device is removed.
+        </p>
         {msg && (
           <p role="status" className={msg.kind === 'ok' ? 'pass' : 'fail'} style={{ marginTop: 10, fontSize: 14.5 }}>
             {msg.text}

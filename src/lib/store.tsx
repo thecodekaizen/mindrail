@@ -38,7 +38,8 @@ interface StoreValue {
   recordGame(gameId: string, score: number, of: number): void;
   setCommute(resume: CommuteResume | null): void;
   exportBackup(): Backup;
-  importBackup(raw: unknown): { ok: true } | { ok: false; error: string };
+  /** Combines a backup with this device's data; nothing here is lost. */
+  importBackup(raw: unknown): { ok: true; added: number } | { ok: false; error: string };
   resetAll(): Promise<void>;
   kv: KV | null;
   /** Everything syncable on this device, as a sync document. */
@@ -169,6 +170,15 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
   const view = useMemo(() => (Object.keys(data.remoteActivity).length ? { ...data, activity: sumActivity(data.activity, data.remoteActivity) } : data), [data]);
 
   const value = useMemo<StoreValue>(() => {
+    const applySyncDoc: StoreValue['applySyncDoc'] = (doc, opts) => {
+      const cur = dataRef.current;
+      const mine = docFromLocal(opts?.preferRemotePrefs ? { ...cur, prefsAt: -1 } : cur, deviceIdRef.current);
+      const next = localFromDoc(mergeDocs(mine, doc), deviceIdRef.current);
+      if (stable(docFromLocal(next, deviceIdRef.current)) === stable(docFromLocal(cur, deviceIdRef.current))) return false;
+      writeDiff(cur, next);
+      commit(next);
+      return true;
+    };
     return {
       status,
       persistent: kvRef.current?.persistent ?? true,
@@ -233,12 +243,25 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
         if (!resume) persist('meta', 'tombstones', tombstones);
       },
       exportBackup() {
+        const doc = docFromLocal(dataRef.current, deviceIdRef.current);
         const { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, commute, activity, remoteActivity } = dataRef.current;
         return {
           format: EXPORT_FORMAT,
           version: EXPORT_VERSION,
           exportedAt: new Date().toISOString(),
-          data: { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, commute, activity: sumActivity(activity, remoteActivity) },
+          data: {
+            prefs,
+            progress,
+            quiz,
+            attempts,
+            decisions,
+            bookmarks,
+            notes,
+            games,
+            commute,
+            activity: sumActivity(activity, remoteActivity), // readable totals
+            sync: { prefsAt: doc.prefsAt, tombstones: doc.tombstones, activity: doc.activity },
+          },
         };
       },
       importBackup(raw) {
@@ -247,23 +270,21 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
           const first = parsed.error.issues[0];
           return { ok: false, error: `Not a valid MINDRAIL backup (${first ? `${first.path.join('.')}: ${first.message}` : 'unknown format'}).` };
         }
-        const next: LocalData = { ...parsed.data.data, prefsAt: Date.now(), tombstones: {}, remoteActivity: {} };
-        commit(next);
-        const kv = kvRef.current;
-        if (kv) {
-          (async () => {
-            // Keep the device id and sync link; replace everything else.
-            for (const c of COLLECTIONS) if (c !== 'editions' && c !== 'meta') await kv.clear(c);
-            for (const k of META_KEYS) await kv.del('meta', k);
-            await kv.put('prefs', 'prefs', next.prefs);
-            await kv.put('meta', 'prefsAt', next.prefsAt);
-            if (next.commute) await kv.put('meta', 'commute', next.commute);
-            for (const c of RECORD_COLLECTIONS) {
-              for (const [k, v] of Object.entries(next[c])) await kv.put(c, k, v);
-            }
-          })().catch((e: Error) => setStorageError(`Import saved only partly (${e.message}).`));
-        }
-        return { ok: true };
+        const { sync, activity, ...rest } = parsed.data.data;
+        // v1 files have only summed activity and no prefs timestamp: keep that activity under one
+        // fixed id (re-importing it never adds twice) and let any real local prefs change win.
+        const doc: SyncDoc = {
+          format: 'mindrail-sync',
+          v: 1,
+          ...rest,
+          prefsAt: sync?.prefsAt ?? 1,
+          tombstones: sync?.tombstones ?? {},
+          activity: sync?.activity ?? { 'backup-v1': activity },
+        };
+        const done = (d: LocalData) => Object.values(d.progress).filter((p) => p.status === 'done').length;
+        const before = done(dataRef.current);
+        applySyncDoc(doc);
+        return { ok: true, added: done(dataRef.current) - before };
       },
       async resetAll() {
         const kv = kvRef.current;
@@ -275,15 +296,7 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
       syncDoc() {
         return docFromLocal(dataRef.current, deviceIdRef.current);
       },
-      applySyncDoc(doc, opts) {
-        const cur = dataRef.current;
-        const mine = docFromLocal(opts?.preferRemotePrefs ? { ...cur, prefsAt: -1 } : cur, deviceIdRef.current);
-        const next = localFromDoc(mergeDocs(mine, doc), deviceIdRef.current);
-        if (stable(docFromLocal(next, deviceIdRef.current)) === stable(docFromLocal(cur, deviceIdRef.current))) return false;
-        writeDiff(cur, next);
-        commit(next);
-        return true;
-      },
+      applySyncDoc,
     };
   }, [status, storageError, view, persist, putRecord, bumpActivity, commit, writeDiff]);
 

@@ -84,11 +84,12 @@ export const EMPTY_DATA: LocalData = {
 };
 
 export const EXPORT_FORMAT = 'mindrail-backup';
-export const EXPORT_VERSION = 1;
+/** v2 adds `sync` so importing merges exactly (no double-counted activity, deletions kept). */
+export const EXPORT_VERSION = 2;
 
 export const BackupSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
-  version: z.literal(EXPORT_VERSION),
+  version: z.union([z.literal(1), z.literal(2)]),
   exportedAt: z.string(),
   data: z.object({
     prefs: PrefsSchema,
@@ -101,6 +102,14 @@ export const BackupSchema = z.object({
     games: z.record(z.string(), GameRecordSchema).default({}),
     activity: z.record(z.string(), ActivitySchema).default({}),
     commute: CommuteSchema.nullable().default(null),
+    sync: z
+      .object({
+        prefsAt: z.number(),
+        tombstones: z.record(z.string(), z.number()),
+        /** Per-device daily counters, keyed by device id. */
+        activity: z.record(z.string(), z.record(z.string(), ActivitySchema)),
+      })
+      .optional(),
   }),
 });
 export type Backup = z.infer<typeof BackupSchema>;

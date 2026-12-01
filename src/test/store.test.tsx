@@ -80,4 +80,41 @@ describe('local store', () => {
     expect(res.ok).toBe(false);
     s.unmount();
   });
+
+  it('combines a backup with local data instead of replacing it, and never double-counts', async () => {
+    const phone = await mount(async () => new MemoryKV());
+    const lap = await mount(async () => new MemoryKV());
+    await act(async () => {
+      phone.get().markDone(edition.date, concept);
+      phone.get().toggleBookmark(edition.date, concept);
+      lap.get().markDone(edition.date, dsa);
+    });
+    const fromPhone = JSON.parse(JSON.stringify(phone.get().exportBackup()));
+    let res!: ReturnType<ReturnType<typeof useStore>['importBackup']>;
+    await act(async () => void (res = lap.get().importBackup(fromPhone)));
+    expect(res).toEqual({ ok: true, added: 1 });
+    const today = Object.keys(lap.get().data.activity)[0]!;
+    expect(Object.values(lap.get().data.progress).filter((p) => p.status === 'done')).toHaveLength(2);
+    expect(lap.get().data.bookmarks[`${edition.date}/${concept.id}`]).toBeDefined();
+    expect(lap.get().data.activity[today]!.done).toBe(2);
+
+    // Same file again, then the laptop's file back to the phone: totals stay exact.
+    await act(async () => void (res = lap.get().importBackup(fromPhone)));
+    expect(res).toEqual({ ok: true, added: 0 });
+    expect(lap.get().data.activity[today]!.done).toBe(2);
+    await act(async () => phone.get().toggleBookmark(edition.date, concept)); // removed on the phone
+    await act(async () => void phone.get().importBackup(JSON.parse(JSON.stringify(lap.get().exportBackup()))));
+    expect(phone.get().data.activity[today]!.done).toBe(2);
+    expect(phone.get().data.bookmarks[`${edition.date}/${concept.id}`]).toBeUndefined(); // newer removal kept
+
+    // Old (v1) backups still import and combine.
+    const v1 = { ...fromPhone, version: 1, data: { ...fromPhone.data, sync: undefined } };
+    const fresh = await mount(async () => new MemoryKV());
+    await act(async () => void (res = fresh.get().importBackup(v1)));
+    expect(res.ok).toBe(true);
+    expect(fresh.get().data.activity[today]!.done).toBe(1);
+    phone.unmount();
+    lap.unmount();
+    fresh.unmount();
+  });
 });

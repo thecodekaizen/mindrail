@@ -40,7 +40,7 @@ The original brief is in `product/ARCHITECTURE.md`. This file records what exist
 
 ## Storage (`lib/db.ts`, `lib/store.tsx`, `lib/model.ts`)
 
-IndexedDB `mindrail` v1 has one object store per collection: `prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, activity, meta, editions`. The whole dataset is small, so it's loaded into React state at startup and written through per record. If IndexedDB is unavailable, data is kept in memory and a banner says so. Backups are versioned JSON (`BackupSchema`) and validated on import. Theme is the only thing kept in localStorage, so it can apply before first paint.
+IndexedDB `mindrail` v1 has one object store per collection: `prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, activity, meta, editions`. The whole dataset is small, so it's loaded into React state at startup and written through per record. If IndexedDB is unavailable, data is kept in memory and a banner says so. Backups are versioned JSON (`BackupSchema`, v2 carries per-device activity, tombstones and the prefs timestamp) and validated on import. Importing **merges** with local data through the same `mergeDocs` join as sync, so sending a file between devices in either direction never loses or double-counts anything. v1 files still import. Theme is the only thing kept in localStorage, so it can apply before first paint.
 
 ## Sync between devices (`src/lib/sync/`, `api/sync.ts`)
 
