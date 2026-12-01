@@ -3,6 +3,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { cpSync, createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { handleSync, memoryStore } from './api/sync.ts';
 
 const contentDir = resolve(import.meta.dirname, 'content');
 
@@ -19,6 +20,17 @@ function mindrailStatic(): Plugin {
       outDir = resolve(config.root, config.build.outDir);
     },
     configureServer(server) {
+      // Same handler as the Vercel function, with an in-memory store (data resets on restart).
+      const syncStore = memoryStore();
+      server.middlewares.use('/api/sync', async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks);
+        const out = await handleSync(new Request(`http://localhost${req.originalUrl ?? '/api/sync'}`, { method: req.method, headers: req.headers as Record<string, string>, body }), syncStore);
+        res.statusCode = out.status;
+        out.headers.forEach((v, k) => res.setHeader(k, v));
+        res.end(await out.text());
+      });
       server.middlewares.use('/content', (req, res, next) => {
         const file = join(contentDir, decodeURIComponent((req.url ?? '/').split('?')[0]!));
         if (!file.startsWith(contentDir) || !existsSync(file) || !statSync(file).isFile()) return next();

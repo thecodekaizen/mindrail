@@ -2,7 +2,7 @@
 
 Live: https://mindrail-pi.vercel.app
 
-A free daily technical learning newspaper for your commute. Each edition has an interactive concept explainer, a DSA problem with tests and a step-through visualizer, an explorable system-design lab, engineering briefs, a tech radar and short brain games. No accounts: preferences and progress stay in your browser.
+A free daily technical learning newspaper for your commute. Each edition has an interactive concept explainer, a DSA problem with tests and a step-through visualizer, an explorable system-design lab, engineering briefs, a tech radar and short brain games. No accounts: preferences and progress stay in your browser, with optional end-to-end-encrypted sync between your devices using a 16-word code.
 
 ## Run it
 
@@ -14,7 +14,7 @@ npm run preview      # serve the production build (service worker on)
 bash scripts/t.sh    # tests (quiet)
 ```
 
-Deploy: import the repo in Vercel. `vercel.json` sets the build, SPA rewrites and cache headers.
+Deploy: import the repo in Vercel. `vercel.json` sets the build, SPA rewrites and cache headers. For device sync, connect an Upstash Redis store to the project (Vercel → Storage); `api/sync.ts` reads `KV_REST_API_URL`/`KV_REST_API_TOKEN`.
 
 ## Publish an edition
 

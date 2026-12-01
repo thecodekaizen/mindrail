@@ -8,6 +8,7 @@ import { App } from './App';
 import { RouterProvider } from './lib/router';
 import { StoreProvider } from './lib/store';
 import { EditionsProvider } from './lib/editionContext';
+import { SyncProvider } from './lib/sync/SyncProvider';
 import { applyTheme, readThemePref } from './lib/hooks';
 
 applyTheme(readThemePref());
@@ -16,9 +17,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <RouterProvider>
       <StoreProvider>
-        <EditionsProvider>
-          <App />
-        </EditionsProvider>
+        <SyncProvider>
+          <EditionsProvider>
+            <App />
+          </EditionsProvider>
+        </SyncProvider>
       </StoreProvider>
     </RouterProvider>
   </StrictMode>,

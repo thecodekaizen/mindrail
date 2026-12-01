@@ -57,8 +57,14 @@ export interface LocalData {
   bookmarks: Record<string, Bookmark>;
   notes: Record<string, Note>;
   games: Record<string, GameRecord>;
+  /** This device's daily counters; `remoteActivity` holds other synced devices'. */
   activity: Record<string, Activity>;
   commute: CommuteResume | null;
+  /** When prefs last changed here (0 = never), so sync can pick the newer copy. */
+  prefsAt: number;
+  /** Deleted bookmarks/notes/commute, so sync doesn't bring them back. */
+  tombstones: Record<string, number>;
+  remoteActivity: Record<string, Record<string, Activity>>;
 }
 
 export const EMPTY_DATA: LocalData = {
@@ -72,6 +78,9 @@ export const EMPTY_DATA: LocalData = {
   games: {},
   activity: {},
   commute: null,
+  prefsAt: 0,
+  tombstones: {},
+  remoteActivity: {},
 };
 
 export const EXPORT_FORMAT = 'mindrail-backup';

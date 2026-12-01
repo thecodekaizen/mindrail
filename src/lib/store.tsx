@@ -18,6 +18,7 @@ import {
   type Prefs,
 } from './model';
 import type { Section } from './schema';
+import { docFromLocal, localFromDoc, mergeDocs, stable, sumActivity, type SyncDoc } from './sync/merge';
 
 type Status = 'loading' | 'ready';
 
@@ -40,18 +41,28 @@ interface StoreValue {
   importBackup(raw: unknown): { ok: true } | { ok: false; error: string };
   resetAll(): Promise<void>;
   kv: KV | null;
+  /** Everything syncable on this device, as a sync document. */
+  syncDoc(): SyncDoc;
+  /** Merge a synced document into local data; returns whether anything here changed. */
+  applySyncDoc(doc: SyncDoc, opts?: { preferRemotePrefs?: boolean }): boolean;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
 
 /** Collections whose in-memory shape is Record<key, value>. */
-type RecordCollection = Exclude<keyof LocalData, 'prefs' | 'commute'>;
+type RecordCollection = 'progress' | 'quiz' | 'attempts' | 'decisions' | 'bookmarks' | 'notes' | 'games' | 'activity';
+const RECORD_COLLECTIONS: RecordCollection[] = ['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity'];
+/** Sync bookkeeping kept in the `meta` store. */
+const META_KEYS = ['commute', 'prefsAt', 'tombstones', 'remoteActivity'] as const;
+
+const newDeviceId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 export function StoreProvider({ children, kvFactory = openKV }: { children: ReactNode; kvFactory?: () => Promise<KV> }) {
   const [status, setStatus] = useState<Status>('loading');
   const [data, setData] = useState<LocalData>(EMPTY_DATA);
   const [storageError, setStorageError] = useState<string | null>(null);
   const kvRef = useRef<KV | null>(null);
+  const deviceIdRef = useRef('');
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -65,16 +76,28 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
         const [prefs, meta, ...rest] = await Promise.all([
           kv.get<Prefs>('prefs', 'prefs'),
           kv.getAll<unknown>('meta'),
-          ...(['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity'] as const).map((c) => kv.getAll(c)),
+          ...RECORD_COLLECTIONS.map((c) => kv.getAll(c)),
         ]);
         const parsed = PrefsSchema.safeParse(prefs);
         loaded.prefs = parsed.success ? parsed.data : DEFAULT_PREFS;
         loaded.commute = (meta['commute'] as CommuteResume | undefined) ?? null;
-        (['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity'] as const).forEach((c, i) => {
+        loaded.prefsAt = typeof meta['prefsAt'] === 'number' ? meta['prefsAt'] : 0;
+        loaded.tombstones = (meta['tombstones'] as Record<string, number> | undefined) ?? {};
+        loaded.remoteActivity = (meta['remoteActivity'] as LocalData['remoteActivity'] | undefined) ?? {};
+        if (typeof meta['deviceId'] === 'string') deviceIdRef.current = meta['deviceId'];
+        else {
+          deviceIdRef.current = newDeviceId();
+          await kv.put('meta', 'deviceId', deviceIdRef.current);
+        }
+        RECORD_COLLECTIONS.forEach((c, i) => {
           (loaded as Record<string, unknown>)[c] = rest[i];
         });
-        if (!cancelled) setData(loaded);
+        if (!cancelled) {
+          dataRef.current = loaded;
+          setData(loaded);
+        }
       } catch (e) {
+        deviceIdRef.current ||= newDeviceId();
         if (!cancelled) setStorageError(`Could not read saved progress (${(e as Error).message}). Starting fresh for this visit.`);
       }
       if (!cancelled) {
@@ -94,15 +117,41 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
     op.catch((e: Error) => setStorageError(`Saving failed (${e.message}). Export a backup from Settings to be safe.`));
   }, []);
 
+  /** Synchronous state update, so back-to-back writes and sync merges always see the latest data. */
+  const commit = useCallback((next: LocalData) => {
+    dataRef.current = next;
+    setData(next);
+  }, []);
+
   const putRecord = useCallback(
     <C extends RecordCollection>(c: C, key: string, value: LocalData[C][string] | undefined) => {
-      setData((d) => {
-        const next = { ...d[c] } as LocalData[C];
-        if (value === undefined) delete next[key];
-        else next[key] = value;
-        return { ...d, [c]: next };
-      });
+      const d = dataRef.current;
+      const records = { ...d[c] } as LocalData[C];
+      let tombstones = d.tombstones;
+      if (value === undefined) {
+        delete records[key];
+        if (c === 'bookmarks' || c === 'notes') {
+          tombstones = { ...tombstones, [`${c}/${key}`]: Date.now() };
+          persist('meta', 'tombstones', tombstones);
+        }
+      } else records[key] = value;
+      commit({ ...d, [c]: records, tombstones });
       persist(c, key, value);
+    },
+    [persist, commit],
+  );
+
+  /** Persist only what differs between two snapshots. */
+  const writeDiff = useCallback(
+    (cur: LocalData, next: LocalData) => {
+      for (const c of RECORD_COLLECTIONS) {
+        const a = cur[c] as Record<string, unknown>;
+        const b = next[c] as Record<string, unknown>;
+        for (const k of Object.keys(a)) if (!(k in b)) persist(c, k, undefined);
+        for (const [k, v] of Object.entries(b)) if (stable(a[k]) !== stable(v)) persist(c, k, v);
+      }
+      if (stable(cur.prefs) !== stable(next.prefs)) persist('prefs', 'prefs', next.prefs);
+      for (const k of META_KEYS) if (stable(cur[k]) !== stable(next[k])) persist('meta', k, next[k] ?? undefined);
     },
     [persist],
   );
@@ -116,17 +165,22 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
     [putRecord],
   );
 
+  // Readers see daily activity summed across synced devices.
+  const view = useMemo(() => (Object.keys(data.remoteActivity).length ? { ...data, activity: sumActivity(data.activity, data.remoteActivity) } : data), [data]);
+
   const value = useMemo<StoreValue>(() => {
     return {
       status,
       persistent: kvRef.current?.persistent ?? true,
       storageError,
-      data,
+      data: view,
       kv: kvRef.current,
       setPrefs(patch) {
         const prefs = { ...dataRef.current.prefs, ...patch };
-        setData((d) => ({ ...d, prefs }));
+        const prefsAt = Date.now();
+        commit({ ...dataRef.current, prefs, prefsAt });
         persist('prefs', 'prefs', prefs);
+        persist('meta', 'prefsAt', prefsAt);
       },
       markStarted(date, section) {
         const key = itemKey(date, section.id);
@@ -172,12 +226,20 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
         });
       },
       setCommute(resume) {
-        setData((d) => ({ ...d, commute: resume }));
+        const d = dataRef.current;
+        const tombstones = resume ? d.tombstones : { ...d.tombstones, commute: Date.now() };
+        commit({ ...d, commute: resume, tombstones });
         persist('meta', 'commute', resume ?? undefined);
+        if (!resume) persist('meta', 'tombstones', tombstones);
       },
       exportBackup() {
-        const { commute, ...rest } = dataRef.current;
-        return { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), data: { ...rest, commute } };
+        const { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, commute, activity, remoteActivity } = dataRef.current;
+        return {
+          format: EXPORT_FORMAT,
+          version: EXPORT_VERSION,
+          exportedAt: new Date().toISOString(),
+          data: { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, commute, activity: sumActivity(activity, remoteActivity) },
+        };
       },
       importBackup(raw) {
         const parsed = BackupSchema.safeParse(raw);
@@ -185,15 +247,18 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
           const first = parsed.error.issues[0];
           return { ok: false, error: `Not a valid MINDRAIL backup (${first ? `${first.path.join('.')}: ${first.message}` : 'unknown format'}).` };
         }
-        const next: LocalData = parsed.data.data;
-        setData(next);
+        const next: LocalData = { ...parsed.data.data, prefsAt: Date.now(), tombstones: {}, remoteActivity: {} };
+        commit(next);
         const kv = kvRef.current;
         if (kv) {
           (async () => {
-            for (const c of COLLECTIONS) if (c !== 'editions') await kv.clear(c);
+            // Keep the device id and sync link; replace everything else.
+            for (const c of COLLECTIONS) if (c !== 'editions' && c !== 'meta') await kv.clear(c);
+            for (const k of META_KEYS) await kv.del('meta', k);
             await kv.put('prefs', 'prefs', next.prefs);
+            await kv.put('meta', 'prefsAt', next.prefsAt);
             if (next.commute) await kv.put('meta', 'commute', next.commute);
-            for (const c of ['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity'] as const) {
+            for (const c of RECORD_COLLECTIONS) {
               for (const [k, v] of Object.entries(next[c])) await kv.put(c, k, v);
             }
           })().catch((e: Error) => setStorageError(`Import saved only partly (${e.message}).`));
@@ -203,10 +268,24 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
       async resetAll() {
         const kv = kvRef.current;
         if (kv) for (const c of COLLECTIONS) await kv.clear(c);
-        setData(EMPTY_DATA);
+        deviceIdRef.current = newDeviceId();
+        if (kv) await kv.put('meta', 'deviceId', deviceIdRef.current);
+        commit(EMPTY_DATA);
+      },
+      syncDoc() {
+        return docFromLocal(dataRef.current, deviceIdRef.current);
+      },
+      applySyncDoc(doc, opts) {
+        const cur = dataRef.current;
+        const mine = docFromLocal(opts?.preferRemotePrefs ? { ...cur, prefsAt: -1 } : cur, deviceIdRef.current);
+        const next = localFromDoc(mergeDocs(mine, doc), deviceIdRef.current);
+        if (stable(docFromLocal(next, deviceIdRef.current)) === stable(docFromLocal(cur, deviceIdRef.current))) return false;
+        writeDiff(cur, next);
+        commit(next);
+        return true;
       },
     };
-  }, [status, storageError, data, persist, putRecord, bumpActivity]);
+  }, [status, storageError, view, persist, putRecord, bumpActivity, commit, writeDiff]);
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

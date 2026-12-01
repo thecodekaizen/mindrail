@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { match, useRouter } from './lib/router';
 import { useStore } from './lib/store';
+import { useSync } from './lib/sync/SyncProvider';
 import { Layout } from './components/Layout';
 import { Onboarding } from './components/Onboarding';
 import { Loading, NotFound } from './components/States';
@@ -42,15 +43,17 @@ function route(path: string) {
 export function App() {
   const { path } = useRouter();
   const { status, data } = useStore();
+  const { pendingLink } = useSync();
+  useHashScroll(path, status === 'ready');
   if (status === 'loading') return null;
   const commute = match('/commute', path) !== null;
-  useHashScroll(path, status === 'ready');
   return (
     <>
       <Layout chromeless={commute}>
         <Suspense fallback={<Loading label="Loading…" />}>{commute ? <CommutePage /> : route(path)}</Suspense>
       </Layout>
-      {!data.prefs.onboarded && <Onboarding />}
+      {/* A scanned sync link brings preferences from the other device, so skip the welcome. */}
+      {!data.prefs.onboarded && !pendingLink && <Onboarding />}
     </>
   );
 }

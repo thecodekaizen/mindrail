@@ -1680,3 +1680,57 @@ tr:last-child td {
 .palette li button[aria-selected='true'] {
   background: var(--blue-soft);
 }
+
+/* ---------- sync ---------- */
+
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.sync-synced .sync-dot {
+  background: var(--good);
+}
+.sync-syncing .sync-dot {
+  background: var(--blue);
+}
+.sync-link {
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.sync-qr {
+  width: 168px;
+  height: 168px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+}
+.sync-code {
+  display: grid;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .sync-link {
+    grid-template-columns: 1fr;
+  }
+  .sync-qr {
+    justify-self: center;
+  }
+}

@@ -3,6 +3,8 @@ import { useStore } from '../../lib/store';
 import { useDocumentTitle, useTheme, type ThemePref } from '../../lib/hooks';
 import { PrefsForm } from '../../components/PrefsForm';
 import { Icon } from '../../components/Icon';
+import { useSync } from '../../lib/sync/SyncProvider';
+import { SyncCard } from './SyncCard';
 
 function formatMB(bytes?: number) {
   return bytes === undefined ? '–' : `${(bytes / 1e6).toFixed(1)} MB`;
@@ -11,6 +13,7 @@ function formatMB(bytes?: number) {
 export function SettingsPage() {
   const { data, setPrefs, exportBackup, importBackup, resetAll, persistent } = useStore();
   const { pref, setPref } = useTheme();
+  const sync = useSync();
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [estimate, setEstimate] = useState<StorageEstimate | null>(null);
@@ -50,7 +53,10 @@ export function SettingsPage() {
       <span className="kicker">Settings</span>
       <h1 style={{ fontSize: 'clamp(32px,5vw,44px)', margin: '6px 0 20px' }}>Make it yours</h1>
 
-      <section className="card" aria-labelledby="h-prefs">
+      {/* Arriving from a scanned link: ask first, before anything else. */}
+      {sync.pendingLink && !sync.code && <SyncCard />}
+
+      <section className="card" style={{ marginTop: sync.pendingLink && !sync.code ? 16 : 0 }} aria-labelledby="h-prefs">
         <h2 id="h-prefs" className="section-title" style={{ marginBottom: 14 }}>
           Learning preferences
         </h2>
@@ -65,6 +71,8 @@ export function SettingsPage() {
           Changes save immediately.
         </p>
       </section>
+
+      {!(sync.pendingLink && !sync.code) && <SyncCard />}
 
       <section className="card" style={{ marginTop: 16 }} aria-labelledby="h-display">
         <h2 id="h-display" className="section-title" style={{ marginBottom: 14 }}>
@@ -99,7 +107,9 @@ export function SettingsPage() {
           Your data
         </h2>
         <div className="callout callout-note" style={{ marginBottom: 16 }}>
-          Your progress is stored in this browser on this device. It is not synced to an account and may be lost if browser or site data is cleared. Export a backup if you want to keep it.
+          {sync.code
+            ? 'Your progress is stored in this browser and synced, encrypted, to your other linked devices. A backup file is still a good idea.'
+            : 'Your progress is stored in this browser on this device. Without sync it may be lost if browser or site data is cleared. Turn on sync or export a backup to keep it.'}
         </div>
         <dl className="terms" style={{ fontSize: 14.5, marginBottom: 16 }}>
           <dt>Storage</dt>
@@ -124,7 +134,7 @@ export function SettingsPage() {
           <button type="button" className="btn" onClick={download}>
             <Icon name="download" size={18} /> Export backup
           </button>
-          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()} disabled={!!sync.code} title={sync.code ? 'Turn off sync on this device to import a backup' : undefined}>
             <Icon name="upload" size={18} /> Import backup
           </button>
           <input
@@ -139,6 +149,11 @@ export function SettingsPage() {
             }}
           />
         </div>
+        {sync.code && (
+          <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
+            Importing replaces local data, so it's available while sync is off on this device.
+          </p>
+        )}
         {msg && (
           <p role="status" className={msg.kind === 'ok' ? 'pass' : 'fail'} style={{ marginTop: 10, fontSize: 14.5 }}>
             {msg.text}
@@ -148,7 +163,10 @@ export function SettingsPage() {
         {confirmReset ? (
           <div className="banner banner-warn" role="alertdialog" aria-label="Confirm reset">
             <div className="stack" style={{ gap: 10 }}>
-              <span>This deletes all preferences, progress, notes and bookmarks on this device. It can't be undone unless you have a backup.</span>
+              <span>
+                This deletes all preferences, progress, notes and bookmarks on this device. It can't be undone unless you have a backup.
+                {sync.code && ' Sync is turned off here first, so your other devices keep their copy.'}
+              </span>
               <div className="row">
                 <button type="button" className="btn btn-sm" onClick={() => setConfirmReset(false)} autoFocus>
                   Cancel
@@ -157,6 +175,7 @@ export function SettingsPage() {
                   type="button"
                   className="btn btn-sm btn-danger"
                   onClick={async () => {
+                    if (sync.code) await sync.unlink();
                     await resetAll();
                     setConfirmReset(false);
                     setMsg({ kind: 'ok', text: 'All local data was deleted.' });
