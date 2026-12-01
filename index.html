@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="MINDRAIL: a free daily technical learning newspaper. Concepts, DSA, system design and brain games for your commute." />
+    <meta name="theme-color" content="#f6f1e7" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>MINDRAIL: your daily technical newspaper</title>
+    <script>
+      try {
+        var t = localStorage.getItem('mindrail-theme');
+        var dark = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>MINDRAIL needs JavaScript to render its interactive editions.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

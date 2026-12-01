@@ -1,0 +1,20 @@
+{
+  "feeds": [
+    { "name": "Cloudflare Blog", "url": "https://blog.cloudflare.com/rss/", "tracks": ["networking", "security", "distributed-systems"], "kind": "blog" },
+    { "name": "Netflix TechBlog", "url": "https://netflixtechblog.com/feed", "tracks": ["distributed-systems", "backend", "data-engineering"], "kind": "blog" },
+    { "name": "GitHub Blog: Engineering", "url": "https://github.blog/engineering/feed/", "tracks": ["backend", "devops", "open-source"], "kind": "blog" },
+    { "name": "Engineering at Meta", "url": "https://engineering.fb.com/feed/", "tracks": ["distributed-systems", "databases", "ai-engineering"], "kind": "blog" },
+    { "name": "AWS Architecture Blog", "url": "https://aws.amazon.com/blogs/architecture/feed/", "tracks": ["system-design", "cloud"], "kind": "blog" },
+    { "name": "Stripe Blog", "url": "https://stripe.com/blog/feed.rss", "tracks": ["backend", "api-design"], "kind": "blog" },
+    { "name": "Martin Fowler", "url": "https://martinfowler.com/feed.atom", "tracks": ["microservices", "system-design"], "kind": "blog" },
+    { "name": "Julia Evans", "url": "https://jvns.ca/atom.xml", "tracks": ["networking", "operating-systems", "cs-fundamentals"], "kind": "blog" },
+    { "name": "Dan Luu", "url": "https://danluu.com/atom.xml", "tracks": ["cs-fundamentals", "critical-thinking"], "kind": "blog" },
+    { "name": "Simon Willison", "url": "https://simonwillison.net/atom/everything/", "tracks": ["llm-systems", "ai-engineering", "ai-agents"], "kind": "blog" },
+    { "name": "The Go Blog", "url": "https://go.dev/blog/feed.atom", "tracks": ["languages"], "kind": "releases" },
+    { "name": "Rust Blog", "url": "https://blog.rust-lang.org/feed.xml", "tracks": ["languages", "compilers"], "kind": "releases" },
+    { "name": "Kubernetes Blog", "url": "https://kubernetes.io/feed.xml", "tracks": ["kubernetes", "cloud", "devops"], "kind": "releases" },
+    { "name": "PostgreSQL News", "url": "https://www.postgresql.org/news.rss", "tracks": ["databases"], "kind": "releases" },
+    { "name": "arXiv cs.DC (Distributed Computing)", "url": "https://rss.arxiv.org/rss/cs.DC", "tracks": ["distributed-systems"], "kind": "papers" },
+    { "name": "Hacker News (300+ points)", "url": "https://hnrss.org/best?points=300", "tracks": ["open-source"], "kind": "news" }
+  ]
+}

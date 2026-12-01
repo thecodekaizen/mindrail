@@ -1,0 +1,158 @@
+{
+  "schemaVersion": "1",
+  "editions": [
+    {
+      "date": "2026-12-01",
+      "editionNumber": 1,
+      "headline": "Add a server, move a sliver",
+      "theme": "Hashing: spreading load without reshuffling the world",
+      "tracks": [
+        "dsa",
+        "system-design",
+        "distributed-systems",
+        "backend",
+        "cs-fundamentals",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/01/edition.json",
+      "sections": [
+        {
+          "id": "consistent-hashing",
+          "type": "concept",
+          "title": "Consistent hashing",
+          "tags": [
+            "distributed-systems",
+            "system-design",
+            "algorithms",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "longest-unique-substring",
+          "type": "dsa",
+          "title": "Longest substring without repeating characters",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "url-shortener",
+          "type": "system-design",
+          "title": "Design a URL shortener",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "backend",
+            "databases"
+          ]
+        },
+        {
+          "id": "index-write-cost",
+          "type": "brief",
+          "title": "Why every index makes your writes slower",
+          "tags": [
+            "databases",
+            "backend",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "git-objects",
+          "type": "brief",
+          "title": "Git is a hash table on disk",
+          "tags": [
+            "cs-fundamentals",
+            "data-structures",
+            "open-source"
+          ]
+        },
+        {
+          "id": "tcp-handshake",
+          "type": "brief",
+          "title": "What TCP's three-way handshake actually buys you",
+          "tags": [
+            "networking",
+            "cs-fundamentals",
+            "backend",
+            "security"
+          ]
+        },
+        {
+          "id": "radar-dynamo",
+          "type": "tech-radar",
+          "title": "Dynamo: Amazon's highly available key-value store",
+          "tags": [
+            "distributed-systems",
+            "databases",
+            "system-design"
+          ]
+        },
+        {
+          "id": "radar-jump-hash",
+          "type": "tech-radar",
+          "title": "Jump consistent hash: a ring in five lines",
+          "tags": [
+            "algorithms",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-bounded-loads",
+          "type": "tech-radar",
+          "title": "Consistent hashing with bounded loads",
+          "tags": [
+            "algorithms",
+            "distributed-systems",
+            "backend"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "cs-fundamentals"
+          ],
+          "gameId": "binary-sprint"
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    }
+  ]
+}

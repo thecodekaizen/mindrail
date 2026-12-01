@@ -1,0 +1,670 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 1,
+  "date": "2026-12-01",
+  "publishedAt": "2026-12-01T05:30:00+05:30",
+  "headline": "Add a server, move a sliver",
+  "dek": "Why distributed systems hash onto a ring, how a hash map makes a classic window problem linear, and what a URL shortener needs to stay fast at a hundred thousand reads a second.",
+  "theme": "Hashing: spreading load without reshuffling the world",
+  "editorNote": "Today's edition follows one idea through four layers: a data-structure trick (the hash map in a sliding window), a distribution technique (consistent hashing), a full system (a URL shortener whose cache and store are sharded by hash), and two places hashing hides in plain sight: Git's object store and TCP's SYN cookies.",
+  "tracks": ["dsa", "system-design", "distributed-systems", "backend", "cs-fundamentals", "mental-fitness"],
+  "upNext": [
+    { "when": "Next edition", "topic": "Rendezvous hashing: consistent hashing without a ring", "track": "distributed-systems" },
+    { "when": "Later this week", "topic": "Design a distributed cache", "track": "system-design" },
+    { "when": "Later this week", "topic": "Cache invalidation: TTLs, write-through and the stampede problem", "track": "backend" }
+  ],
+  "sections": [
+    {
+      "id": "consistent-hashing",
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "title": "Consistent hashing",
+      "summary": "Place servers and keys on the same circle so that adding or removing a server moves only the keys next to it, not almost all of them.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": ["distributed-systems", "system-design", "algorithms", "system-design-interviews"],
+      "learningObjectives": [
+        "Explain why hash(key) mod N breaks down when N changes",
+        "Predict which keys move when a server joins or leaves a ring",
+        "Explain how virtual nodes even out load"
+      ],
+      "sources": [
+        {
+          "title": "Consistent Hashing and Random Trees: Distributed Caching Protocols for Relieving Hot Spots on the World Wide Web",
+          "url": "https://doi.org/10.1145/258533.258660",
+          "publisher": "ACM STOC 1997 (Karger et al.)",
+          "publishedAt": null
+        },
+        {
+          "title": "Dynamo: Amazon's Highly Available Key-value Store",
+          "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf",
+          "publisher": "SOSP 2007 (DeCandia et al.)",
+          "publishedAt": null
+        }
+      ],
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "You have four cache servers and millions of keys. The obvious way to pick a server is `server = hash(key) mod 4`. It is fast, stateless and spreads keys evenly.\n\nThen traffic grows and you add a fifth server. Every key is now routed by `hash(key) mod 5`, and a key stays where it was only if both formulas agree. For uniformly distributed hashes that happens for just **one key in five**. Adding one server moves about **80% of your keys**, so your cache is suddenly almost empty and every miss goes to the database at the worst possible moment."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "The core idea",
+          "text": "Hash servers and keys into the **same space** and treat that space as a circle. A key belongs to the first server you meet walking clockwise from it. When a server joins, it only takes keys from its clockwise neighbour; when it leaves, only its own keys move."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "hash-ring",
+            "caption": "Add or remove a server and watch which keys change owner. Raise the virtual node count to see load even out.",
+            "servers": ["cache-a", "cache-b", "cache-c", "cache-d"],
+            "keys": ["user:1042", "user:7", "cart:88", "cart:301", "session:ab12", "session:ff09", "img:avatar-3", "img:logo", "feed:home", "feed:trending", "post:5521", "post:12", "price:sku-9", "price:sku-41", "geo:blr", "geo:del", "token:x1", "token:q7", "inbox:221", "inbox:9", "rate:api-1", "rate:api-2", "search:redis", "search:kafka"],
+            "virtualNodes": 1
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Why it works"
+        },
+        {
+          "type": "prose",
+          "text": "With N servers placed at random points, each one owns the arc between itself and its counter-clockwise neighbour. A new server lands inside exactly one arc and splits it. Only the keys in the part it takes over move, which in expectation is about **1/(N+1)** of all keys. The other servers don't notice anything.\n\nThe weakness is variance. With only a handful of random points, arcs come out very uneven, and one server can easily own two or three times its fair share. The standard fix is **virtual nodes**: hash each server onto the ring many times (`cache-a#0`, `cache-a#1`, …). Each server then owns many small arcs, and the sum of many small random arcs is much closer to the average. Virtual nodes also make it easy to weight servers: a machine with twice the memory gets twice the points."
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "caption": "A minimal ring: sorted points plus a binary search for the first point clockwise of the key.",
+          "code": "class HashRing {\n  private points: { pos: number; server: string }[] = [];\n\n  add(server: string, vnodes = 100) {\n    for (let i = 0; i < vnodes; i++) {\n      this.points.push({ pos: hash32(`${server}#${i}`), server });\n    }\n    this.points.sort((a, b) => a.pos - b.pos);\n  }\n\n  owner(key: string): string {\n    const h = hash32(key);\n    let lo = 0, hi = this.points.length; // first point with pos >= h\n    while (lo < hi) {\n      const mid = (lo + hi) >>> 1;\n      if (this.points[mid].pos < h) lo = mid + 1; else hi = mid;\n    }\n    return this.points[lo % this.points.length].server; // wrap around\n  }\n}"
+        },
+        {
+          "type": "comparison",
+          "caption": "Adding a fifth server to four",
+          "columns": ["Strategy", "Keys that move", "Lookup cost", "Balance"],
+          "rows": [
+            ["hash(key) mod N", "~80% (all but 1 in 5)", "O(1)", "Even"],
+            ["Ring, 1 point per server", "~20% in expectation, but high variance", "O(log N)", "Often uneven"],
+            ["Ring, 100+ virtual nodes", "~20%, spread across all servers", "O(log(N·V))", "Close to even"]
+          ]
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Consistent hashing guarantees an even load.",
+              "reality": "It guarantees *minimal movement*. Balance depends on how many points each server has, and hot keys can still overload one server no matter how the ring is laid out."
+            },
+            {
+              "myth": "Nothing moves when you add a server.",
+              "reality": "Roughly 1/(N+1) of the keys still move. The gain is that the movement is small and limited to one area, not that it disappears."
+            },
+            {
+              "myth": "It's only for caches.",
+              "reality": "Amazon's Dynamo used a ring to partition and replicate data, and Cassandra's token ring descends from the same design. Load balancers use variants of it to keep connections sticky."
+            }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": "**Where you'll meet it:** sharding a key-value store, routing to cache clusters from client libraries, sticky load balancing, and replica placement (Dynamo stores each key on the next few distinct servers clockwise)."
+        },
+        {
+          "type": "quiz",
+          "id": "ch-q1",
+          "question": "A ring has 9 servers with many virtual nodes each. You add a 10th. Roughly what share of keys move?",
+          "options": ["About 90%", "About 50%", "About 10%", "None"],
+          "answer": 2,
+          "explanation": "The new server takes about 1/(N+1) = 1/10 of the keyspace, a little from each server because its virtual nodes are spread around the ring."
+        },
+        {
+          "type": "quiz",
+          "id": "ch-q2",
+          "question": "What do virtual nodes mainly improve?",
+          "options": ["Lookup speed", "Load balance across servers", "Hash collision resistance", "Replication consistency"],
+          "answer": 1,
+          "explanation": "Many small arcs per server reduce the variance in how much of the ring each server owns. Lookups actually get slightly slower (more points to search)."
+        },
+        {
+          "type": "terms",
+          "items": [
+            { "term": "Ring / token ring", "definition": "The hash output space treated as a circle, so the largest value wraps back to zero." },
+            { "term": "Virtual node", "definition": "One of many positions a single physical server occupies on the ring." },
+            { "term": "Rebalancing", "definition": "Moving keys after membership changes. Consistent hashing keeps it proportional to 1/N." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "longest-unique-substring",
+      "type": "dsa",
+      "title": "Longest substring without repeating characters",
+      "summary": "A sliding window whose left edge jumps forward using a hash map of last-seen positions. The same hash-map trick as the ring, applied at array scale.",
+      "estimatedMinutes": 12,
+      "difficulty": "intermediate",
+      "tags": ["dsa", "algorithms", "data-structures", "coding-interviews"],
+      "learningObjectives": [
+        "Recognise the variable-size sliding window pattern",
+        "Use a last-seen index map to move the window's left edge in O(1)",
+        "Explain why the `>= start` guard is needed"
+      ],
+      "sources": [],
+      "problem": {
+        "statement": "Given a string `s`, return the length of the longest contiguous substring that contains no repeated characters.\n\nA substring is contiguous: in `\"pwwkew\"`, `\"wke\"` counts but `\"pwke\"` does not.",
+        "constraints": [
+          "0 ≤ s.length ≤ 5 × 10⁴",
+          "s may contain letters, digits, symbols and spaces"
+        ],
+        "examples": [
+          { "input": "s = \"abcabcbb\"", "output": "3", "explanation": "\"abc\" is the longest run with no repeats." },
+          { "input": "s = \"bbbbb\"", "output": "1", "explanation": "Every window longer than one character repeats \"b\"." },
+          { "input": "s = \"pwwkew\"", "output": "3", "explanation": "\"wke\". Note \"pwke\" is not contiguous." }
+        ],
+        "patterns": ["Sliding window", "Hash map", "Two pointers"],
+        "hints": [
+          "Brute force checks every substring. What work does it repeat when you extend a substring by one character?",
+          "Keep a window [start, end] that never contains a repeat. When `s[end]` is already inside the window, how far must `start` move?",
+          "Store the last index where each character appeared. If that index is at or after `start`, jump `start` to one past it.",
+          "Careful with \"abba\": when you reach the final \"a\", its last index (0) is before `start` (2). It is no longer in the window, so `start` must not move backwards."
+        ],
+        "functionName": "lengthOfLongestSubstring",
+        "params": ["s"],
+        "starterCode": "function lengthOfLongestSubstring(s) {\n  // Your code here\n  return 0;\n}",
+        "tests": [
+          { "args": ["abcabcbb"], "expected": 3 },
+          { "args": ["bbbbb"], "expected": 1 },
+          { "args": ["pwwkew"], "expected": 3 },
+          { "args": [""], "expected": 0, "label": "empty string" },
+          { "args": [" "], "expected": 1, "label": "single space" },
+          { "args": ["dvdf"], "expected": 3 },
+          { "args": ["abba"], "expected": 2, "label": "stale index trap" },
+          { "args": ["tmmzuxt"], "expected": 5 }
+        ],
+        "visualization": {
+          "kind": "sliding-window",
+          "caption": "Step through the window. The map shows the last index seen for each character.",
+          "presets": ["abcabcbb", "pwwkew", "abba", "tmmzuxt"]
+        }
+      },
+      "solution": {
+        "approach": "Sweep `end` from left to right while keeping `start` at the left edge of the current repeat-free window. A map remembers the most recent index of each character. When `s[end]` was last seen at an index `≥ start`, that occurrence is inside the window, so the window must begin just after it. Each character is visited once and every map operation is O(1).",
+        "code": "function lengthOfLongestSubstring(s) {\n  const last = new Map();\n  let start = 0;\n  let best = 0;\n  for (let end = 0; end < s.length; end++) {\n    const ch = s[end];\n    if (last.has(ch) && last.get(ch) >= start) {\n      start = last.get(ch) + 1;\n    }\n    last.set(ch, end);\n    best = Math.max(best, end - start + 1);\n  }\n  return best;\n}",
+        "time": "O(n)",
+        "space": "O(min(n, k)) where k is the alphabet size",
+        "alternatives": [
+          { "name": "Brute force over all substrings", "time": "O(n³)", "space": "O(k)", "note": "Check each substring for duplicates. Too slow at 5 × 10⁴." },
+          { "name": "Set-based window", "time": "O(n)", "space": "O(k)", "note": "Shrink from the left one character at a time until the duplicate leaves. Simpler, but up to 2n steps." },
+          { "name": "Fixed array instead of Map", "time": "O(n)", "space": "O(1) for a bounded alphabet", "note": "Index a 128- or 256-slot array by char code. Fast, but only safe if the alphabet is known." }
+        ],
+        "mistakes": [
+          "Dropping the `>= start` guard, which moves `start` backwards on inputs like \"abba\".",
+          "Resetting the whole window on a repeat instead of jumping just past the previous occurrence.",
+          "Computing the length as `end - start` (off by one).",
+          "Assuming only lowercase letters when the constraints allow any character."
+        ]
+      }
+    },
+    {
+      "id": "url-shortener",
+      "type": "system-design",
+      "title": "Design a URL shortener",
+      "summary": "Turn long links into seven-character codes and serve redirects at around 100k reads per second. It is a small system, but code generation, caching and sharding by hash all matter.",
+      "estimatedMinutes": 15,
+      "difficulty": "intermediate",
+      "tags": ["system-design", "system-design-interviews", "distributed-systems", "backend", "databases"],
+      "learningObjectives": [
+        "Turn assumptions into QPS and storage estimates",
+        "Compare ways of generating short codes",
+        "Trace read and write paths and reason about their failure modes"
+      ],
+      "sources": [],
+      "lab": {
+        "prompt": "Build a service like a public link shortener. Users submit a long URL and get back a short one such as `mrl.sh/aZ3k9Qx`. Visiting the short URL redirects to the original. The product team also wants click counts per link.",
+        "functional": [
+          "Create a short link for a long URL, with an optional custom alias",
+          "Redirect a short code to its long URL",
+          "Optional expiry time per link",
+          "Per-link click counts (seconds of delay is acceptable)"
+        ],
+        "nonFunctional": [
+          "Redirects are the hot path: p99 under 50 ms at the edge",
+          "Highly available reads. A failed redirect is a broken link on someone else's page",
+          "Codes must not collide, and should not be trivially guessable",
+          "Durable: a link created should work for years"
+        ],
+        "capacity": {
+          "writesPerDay": 100000000,
+          "readWriteRatio": 100,
+          "bytesPerRecord": 500,
+          "retentionYears": 5,
+          "peakFactor": 3,
+          "note": "These are interview-style assumptions, not measurements. Change them to see how the design pressure shifts. Note the code space: 62⁷ ≈ 3.5 trillion seven-character base62 codes, against about 183 billion links over five years."
+        },
+        "stages": [
+          { "id": "core", "label": "Core", "description": "The minimum that works: a write API, a redirect service, a code generator and a key-value store." },
+          { "id": "scale", "label": "Scale the reads", "description": "Reads outnumber writes 100:1, so put a cache sharded by consistent hashing in front of the store." },
+          { "id": "analytics", "label": "Analytics", "description": "Click counting must never slow down a redirect, so emit events asynchronously." }
+        ],
+        "nodes": [
+          { "id": "client", "label": "Client", "kind": "client", "stage": "core", "x": 3, "y": 50, "responsibility": "A browser following a short link, or an app creating one.", "details": ["Browsers cache 301 responses, which matters for analytics (see the decisions below)."] },
+          { "id": "lb", "label": "Load balancer", "kind": "edge", "stage": "core", "x": 24, "y": 50, "responsibility": "Terminates TLS and routes `POST /v1/links` to the write API and `GET /{code}` to the redirect service.", "details": ["Stateless. Run several behind DNS or anycast.", "Good place for per-IP rate limiting on link creation."] },
+          { "id": "write-api", "label": "Write API", "kind": "service", "stage": "core", "x": 44, "y": 20, "responsibility": "Validates URLs, gets a fresh code, and stores `code → long URL`.", "details": ["Rejects malformed or blocklisted URLs.", "Custom aliases use a conditional put (insert-if-absent), so two users can't claim the same alias."] },
+          { "id": "idgen", "label": "ID range allocator", "kind": "service", "stage": "core", "x": 66, "y": 8, "responsibility": "Hands out blocks of unique integers (e.g. 10,000 at a time) to each write server.", "details": ["Write servers base62-encode a scrambled counter, so codes never collide.", "Leasing ranges means the allocator is not on every request's path; a short outage only affects servers that run out of IDs."] },
+          { "id": "redirect", "label": "Redirect service", "kind": "service", "stage": "core", "x": 44, "y": 78, "responsibility": "Resolves a code to its URL and returns a redirect.", "details": ["Stateless and horizontally scaled; this is the service you scale for ~100k+ reads/s.", "Checks expiry before redirecting."] },
+          { "id": "store", "label": "URL store (KV)", "kind": "database", "stage": "core", "x": 86, "y": 46, "responsibility": "Durable map of code → {long URL, created, expires}. Partitioned by hash of code.", "details": ["Access pattern is pure key lookup, a good fit for a partitioned key-value or wide-column store.", "Replicated across zones; reads can go to replicas."] },
+          { "id": "cache", "label": "Redirect cache", "kind": "cache", "stage": "scale", "x": 66, "y": 66, "responsibility": "Holds hot `code → URL` entries. Clients pick a shard by consistent hashing.", "details": ["Link popularity is heavily skewed, so a modest cache absorbs most reads.", "Adding a cache node moves only ~1/(N+1) of keys (today's concept)."] },
+          { "id": "queue", "label": "Click event log", "kind": "queue", "stage": "analytics", "x": 66, "y": 94, "responsibility": "Durable, append-only stream of click events, written fire-and-forget by the redirect service.", "details": ["Decouples redirect latency from analytics.", "Partition by code so each link's events stay ordered."] },
+          { "id": "analytics", "label": "Analytics workers", "kind": "worker", "stage": "analytics", "x": 88, "y": 88, "responsibility": "Consume click events, aggregate per link and minute, and write counts.", "details": ["Counts can lag by seconds, as the requirements allow.", "Idempotent aggregation means replays after a crash don't double count."] }
+        ],
+        "edges": [
+          { "from": "client", "to": "lb" },
+          { "from": "lb", "to": "write-api" },
+          { "from": "lb", "to": "redirect" },
+          { "from": "write-api", "to": "idgen" },
+          { "from": "write-api", "to": "store" },
+          { "from": "redirect", "to": "cache" },
+          { "from": "redirect", "to": "store" },
+          { "from": "redirect", "to": "queue" },
+          { "from": "queue", "to": "analytics" }
+        ],
+        "flows": [
+          {
+            "id": "create",
+            "label": "Create a link",
+            "steps": [
+              { "from": "client", "to": "lb", "label": "POST /v1/links {url}" },
+              { "from": "lb", "to": "write-api", "label": "Route to a write server" },
+              { "from": "write-api", "to": "idgen", "label": "Only when the local range is used up: lease the next 10,000 IDs" },
+              { "from": "write-api", "to": "store", "label": "put(code, url) if absent" },
+              { "from": "write-api", "to": "client", "label": "201 {shortUrl}" }
+            ]
+          },
+          {
+            "id": "redirect-hit",
+            "label": "Redirect (cache hit)",
+            "steps": [
+              { "from": "client", "to": "lb", "label": "GET /aZ3k9Qx" },
+              { "from": "lb", "to": "redirect", "label": "Route" },
+              { "from": "redirect", "to": "cache", "label": "get(aZ3k9Qx) → hit" },
+              { "from": "redirect", "to": "queue", "label": "Emit click event (async)" },
+              { "from": "redirect", "to": "client", "label": "302 Location: long URL" }
+            ]
+          },
+          {
+            "id": "redirect-miss",
+            "label": "Redirect (cache miss)",
+            "steps": [
+              { "from": "client", "to": "lb", "label": "GET /aZ3k9Qx" },
+              { "from": "lb", "to": "redirect", "label": "Route" },
+              { "from": "redirect", "to": "cache", "label": "get(aZ3k9Qx) → miss" },
+              { "from": "redirect", "to": "store", "label": "Read from replica" },
+              { "from": "redirect", "to": "cache", "label": "Fill with a TTL" },
+              { "from": "redirect", "to": "client", "label": "302 Location: long URL" }
+            ]
+          }
+        ],
+        "failures": [
+          { "id": "cache-down", "label": "A cache shard dies", "affected": ["cache"], "impact": "Its keys miss and fall through to the store. With mod-N sharding almost every key would remap; with a ring only that shard's keys do.", "mitigation": "Consistent hashing, request coalescing so only one fetch runs per hot key, and store read capacity sized for a shard's worth of misses." },
+          { "id": "allocator-down", "label": "ID allocator unavailable", "affected": ["idgen"], "impact": "Write servers keep issuing codes from their leased ranges; new links fail only once a range runs out.", "mitigation": "Larger leases, a replicated allocator, or deriving ranges from a per-server prefix." },
+          { "id": "store-partition", "label": "Store partition unreachable", "affected": ["store"], "impact": "Cache hits still redirect. Misses for codes on that partition fail and new writes to it fail.", "mitigation": "Replicas across zones; serve stale reads from replicas; alert on miss errors per partition." },
+          { "id": "queue-backlog", "label": "Click log backs up", "affected": ["queue", "analytics"], "impact": "Counts lag. Redirects are unaffected because events are emitted fire-and-forget.", "mitigation": "Bound the producer buffer and drop or sample under pressure. Analytics is best-effort by design." }
+        ],
+        "api": [
+          { "method": "POST", "path": "/v1/links", "description": "Create a short link.", "example": "{ \"url\": \"https://example.com/a/very/long/path\", \"alias\": null, \"expiresAt\": null }\n→ 201 { \"code\": \"aZ3k9Qx\", \"shortUrl\": \"https://mrl.sh/aZ3k9Qx\" }" },
+          { "method": "GET", "path": "/{code}", "description": "Redirect. 302 with Location, 404 if unknown, 410 if expired." },
+          { "method": "GET", "path": "/v1/links/{code}/stats", "description": "Aggregated click counts by day." },
+          { "method": "DELETE", "path": "/v1/links/{code}", "description": "Disable a link (owner only)." }
+        ],
+        "dataModel": [
+          {
+            "name": "links",
+            "note": "Partition key = code. Single-key reads and conditional writes only.",
+            "fields": [
+              { "name": "code", "type": "string(7)", "note": "base62, primary key" },
+              { "name": "long_url", "type": "string", "note": "validated, ≤ 2 KB" },
+              { "name": "created_at", "type": "timestamp" },
+              { "name": "expires_at", "type": "timestamp?", "note": "null = never" },
+              { "name": "owner_id", "type": "string?", "note": "for deletes and stats" }
+            ]
+          },
+          {
+            "name": "click_counts",
+            "note": "Written only by analytics workers. Keyed by (code, minute bucket).",
+            "fields": [
+              { "name": "code", "type": "string(7)" },
+              { "name": "bucket", "type": "timestamp", "note": "truncated to the minute" },
+              { "name": "count", "type": "int64" }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "code-generation",
+            "question": "How should the write API generate short codes?",
+            "options": [
+              { "label": "Counter ranges, scrambled, then base62", "verdict": "strong", "feedback": "No collisions and no read-before-write. Scrambling the counter with a reversible permutation stops people enumerating neighbouring links. The cost is a range allocator, which is off the hot path." },
+              { "label": "Random 7 characters plus insert-if-absent", "verdict": "workable", "feedback": "Simple and needs no coordination. Collisions are rare while the space is mostly empty, and a conditional put catches them. It needs a retry loop, and retries rise as the space fills." },
+              { "label": "Hash of the long URL, truncated", "verdict": "workable", "feedback": "The same URL gets the same code, which is sometimes useful. But truncated hashes collide, so you still need collision handling, and two users can't get separate codes for the same URL." },
+              { "label": "A UUID", "verdict": "weak", "feedback": "Unique, but 36 characters defeats the purpose of a short link." }
+            ]
+          },
+          {
+            "id": "redirect-status",
+            "question": "Product needs per-click analytics. Which redirect status do you return?",
+            "options": [
+              { "label": "302 Found (temporary)", "verdict": "strong", "feedback": "Browsers come back to you on every click, so you can count it and change or expire the destination later. The cost is more load on the redirect service." },
+              { "label": "301 Moved Permanently", "verdict": "weak", "feedback": "Browsers may cache it indefinitely. Repeat clicks never reach you, so the analytics requirement is silently broken." },
+              { "label": "200 with a JavaScript redirect", "verdict": "weak", "feedback": "Slower, breaks for clients without JS, and confuses crawlers." }
+            ]
+          },
+          {
+            "id": "store-choice",
+            "question": "Which store fits the `links` table best?",
+            "options": [
+              { "label": "Partitioned key-value or wide-column store", "verdict": "strong", "feedback": "Every query is get-by-key or conditional put. It partitions by hash of code and scales horizontally." },
+              { "label": "Single relational database with an index on code", "verdict": "workable", "feedback": "Fine for millions of links and easy to run. At this scale you will end up sharding it by hand." },
+              { "label": "Graph database", "verdict": "weak", "feedback": "There are no relationships to traverse. You'd pay for features you don't use." }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Redirect reads. Solved by a cache shared across the fleet plus stateless redirect servers.",
+          "Hot links (a viral tweet). One key can saturate one cache shard; replicate hot keys or add a small in-process cache.",
+          "Cold-start misses after deploys or shard loss. Request coalescing protects the store."
+        ],
+        "tradeoffs": [
+          { "choice": "302 over 301", "pro": "Every click is observable; destinations stay editable", "con": "More traffic on the redirect path" },
+          { "choice": "Async click logging", "pro": "Analytics can never slow down or break redirects", "con": "Counts lag; events can be lost under backpressure" },
+          { "choice": "Counter ranges over random codes", "pro": "No collisions, no retries", "con": "One more component to run, and codes leak creation order unless scrambled" }
+        ],
+        "interviewPoints": [
+          "Start from the 100:1 read/write ratio. It justifies the cache-first redirect path.",
+          "Do the code-space maths out loud: 62⁷ ≈ 3.5 × 10¹² is plenty for 1.8 × 10¹¹ links.",
+          "Explain 301 vs 302 in terms of the analytics requirement.",
+          "Name a failure mode for each component and say what still works when it fails."
+        ]
+      }
+    },
+    {
+      "id": "index-write-cost",
+      "type": "brief",
+      "kicker": "Engineering Brief · Databases",
+      "title": "Why every index makes your writes slower",
+      "summary": "An index speeds up reads by keeping a second, sorted copy of part of your data, and every insert has to update that copy too.",
+      "estimatedMinutes": 5,
+      "difficulty": "beginner",
+      "tags": ["databases", "backend", "cs-fundamentals"],
+      "learningObjectives": [
+        "Explain write amplification from secondary indexes",
+        "Recognise when an index costs more than it saves"
+      ],
+      "sources": [
+        { "title": "PostgreSQL Documentation: Indexes, Introduction", "url": "https://www.postgresql.org/docs/current/indexes-intro.html", "publisher": "PostgreSQL Global Development Group", "publishedAt": null },
+        { "title": "PostgreSQL Documentation: Heap-Only Tuples (HOT)", "url": "https://www.postgresql.org/docs/current/storage-hot.html", "publisher": "PostgreSQL Global Development Group", "publishedAt": null }
+      ],
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "A table in PostgreSQL is stored as a *heap*: rows sit in pages roughly in the order they arrived. To find `WHERE email = 'a@b.c'` without help, the database has to scan every page. A B-tree index is a separate structure, sorted by `email`, whose entries point back to rows in the heap. Lookups become logarithmic instead of linear."
+        },
+        {
+          "type": "callout",
+          "tone": "analogy",
+          "title": "Think of a book",
+          "text": "The index at the back of a book makes finding a topic fast. But every time the author adds a paragraph that mentions an indexed term, someone has to update the index pages too, and keep them in order."
+        },
+        {
+          "type": "prose",
+          "text": "That is the cost. Inserting one row into a table with five indexes means one heap write plus **five** index insertions, each of which may split a B-tree page, plus write-ahead log records for all of them. This is often called **write amplification**: one logical write becomes many physical ones.\n\nUpdates follow the same rule, with one PostgreSQL-specific escape hatch: if no indexed column changes and the new row version fits on the same page, a **heap-only tuple (HOT)** update can skip the index writes entirely. Indexing a column you update frequently removes that escape hatch."
+        },
+        {
+          "type": "comparison",
+          "caption": "What one INSERT touches",
+          "columns": ["Indexes on table", "Structures updated", "Rough effect"],
+          "rows": [
+            ["0", "Heap + WAL", "Fast inserts, slow lookups by anything"],
+            ["1 (primary key)", "Heap + 1 B-tree + WAL", "Typical baseline"],
+            ["5", "Heap + 5 B-trees + WAL", "Noticeably slower bulk loads, more I/O and bloat"]
+          ]
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "Index columns you actually filter, join or sort on. Check with `EXPLAIN` whether an index is used.",
+            "Look for unused indexes (PostgreSQL tracks scans per index in `pg_stat_user_indexes`).",
+            "For bulk loads, building the index after loading is usually faster than maintaining it row by row."
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "idx-q1",
+          "question": "A `users` table has indexes on `id`, `email` and `last_seen_at`. `last_seen_at` is updated on every request. What is the main cost?",
+          "options": [
+            "Reads by email get slower",
+            "Every request's update must also write the last_seen_at index, and can't be a HOT update",
+            "The primary key index must be rebuilt",
+            "No cost, because indexes are updated lazily"
+          ],
+          "answer": 1,
+          "explanation": "Because `last_seen_at` is indexed, each update changes an indexed column. That rules out HOT and forces index maintenance on a very hot path."
+        }
+      ]
+    },
+    {
+      "id": "git-objects",
+      "type": "brief",
+      "kicker": "Engineering Brief · Tools",
+      "title": "Git is a hash table on disk",
+      "summary": "Underneath branches and merges, Git stores every file, directory and commit under the SHA of its own content. Once you see that, most of Git makes sense.",
+      "estimatedMinutes": 5,
+      "difficulty": "beginner",
+      "tags": ["cs-fundamentals", "data-structures", "open-source"],
+      "learningObjectives": [
+        "Name Git's object types and how they reference each other",
+        "Explain why identical content is stored only once"
+      ],
+      "sources": [
+        { "title": "Pro Git, 10.2 Git Internals: Git Objects", "url": "https://git-scm.com/book/en/v2/Git-Internals-Git-Objects", "publisher": "git-scm.com (Scott Chacon, Ben Straub)", "publishedAt": null }
+      ],
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Git's core is a **content-addressed key-value store**. You give it content and it returns a key: the SHA-1 hash of a short header (`blob <size>\\0`) followed by the content. The same content always produces the same key, so storing a file twice costs nothing extra."
+        },
+        {
+          "type": "code",
+          "language": "shell",
+          "caption": "Try it in any repository.",
+          "code": "$ echo 'hello' | git hash-object --stdin\nce013625030ba8dba906f756967f9e9ca394464a\n\n$ git cat-file -t HEAD        # what kind of object?\ncommit\n$ git cat-file -p HEAD^{tree} # list the root directory snapshot"
+        },
+        {
+          "type": "terms",
+          "items": [
+            { "term": "blob", "definition": "File contents only, with no name or permissions." },
+            { "term": "tree", "definition": "A directory listing: name, mode and the hash of a blob or subtree for each entry." },
+            { "term": "commit", "definition": "A pointer to one root tree, plus parent commit hash(es), author, committer and message." },
+            { "term": "tag", "definition": "An annotated, named pointer to another object, usually a commit." }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": "Because a tree's hash depends on the hashes of everything inside it, and a commit's hash depends on its tree and parents, a commit hash commits to the **entire history** behind it. Change one byte anywhere and every hash above it changes. This is a Merkle tree, the same structure behind many verifiable logs.\n\nBranches are not objects at all. They are small files under `.git/refs/` holding a commit hash. That is why creating a branch takes no time: Git writes 41 bytes."
+        },
+        {
+          "type": "callout",
+          "tone": "note",
+          "text": "Git historically uses SHA-1. Newer versions can create repositories that use SHA-256 object names (`git init --object-format=sha256`), though interoperability with SHA-1 repositories is still limited."
+        },
+        {
+          "type": "quiz",
+          "id": "git-q1",
+          "question": "You copy a 10 MB file into a second directory in the same repository and commit. How much new blob data does Git store?",
+          "options": ["Another 10 MB", "About 5 MB after delta compression", "Essentially none: both paths point to the same blob", "It depends on the branch"],
+          "answer": 2,
+          "explanation": "Identical content hashes to the same blob ID. Only a new tree entry pointing to the existing blob is added."
+        }
+      ]
+    },
+    {
+      "id": "tcp-handshake",
+      "type": "brief",
+      "kicker": "Engineering Brief · Networking",
+      "title": "What TCP's three-way handshake actually buys you",
+      "summary": "Three packets, one round trip of latency, and a hashing trick (SYN cookies) that keeps servers alive under SYN floods.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": ["networking", "cs-fundamentals", "backend", "security"],
+      "learningObjectives": [
+        "Explain why both sides' initial sequence numbers must be acknowledged",
+        "Account for handshake round trips in request latency",
+        "Describe how SYN cookies avoid keeping state for half-open connections"
+      ],
+      "sources": [
+        { "title": "RFC 9293: Transmission Control Protocol (TCP)", "url": "https://www.rfc-editor.org/rfc/rfc9293", "publisher": "IETF", "publishedAt": null },
+        { "title": "RFC 4987: TCP SYN Flooding Attacks and Common Mitigations", "url": "https://www.rfc-editor.org/rfc/rfc4987", "publisher": "IETF", "publishedAt": null }
+      ],
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "TCP gives each byte a sequence number so the receiver can reorder, deduplicate and acknowledge data. Each side picks its own **initial sequence number (ISN)**, and before any data flows, each side must know the other has received its ISN. That takes three messages."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Step through the handshake and the first request.",
+            "actors": ["Client", "Server"],
+            "steps": [
+              { "from": 0, "to": 1, "label": "SYN, seq = x", "note": "The client proposes its ISN x. The server now has a half-open connection." },
+              { "from": 1, "to": 0, "label": "SYN-ACK, seq = y, ack = x+1", "note": "The server acknowledges x and proposes its own ISN y in the same packet. Combining the two is why the handshake has three messages, not four." },
+              { "from": 0, "to": 1, "label": "ACK, ack = y+1", "note": "The client acknowledges y. Both ISNs are now confirmed and the connection is ESTABLISHED. The client can send data with this packet or right after." },
+              { "from": 0, "to": 1, "label": "Data: GET / HTTP/1.1", "note": "The first application byte goes out one full round trip after the SYN. TLS 1.3 adds another round trip on top unless resumption with 0-RTT is used." }
+            ]
+          }
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Why not two messages?",
+          "text": "With two, the server could never be sure the client received *its* ISN. And a delayed duplicate SYN from an old connection could open a connection the client never wanted. The third message proves the client is live and in sync."
+        },
+        {
+          "type": "heading",
+          "text": "SYN floods and SYN cookies"
+        },
+        {
+          "type": "prose",
+          "text": "After the SYN, a server traditionally stores state for the half-open connection. An attacker can send huge numbers of SYNs from spoofed addresses and fill that table. **SYN cookies** avoid storing anything: the server encodes what it needs into its ISN `y` itself, using a keyed hash of the connection's addresses, ports and a coarse timestamp. A legitimate client echoes `y+1` in its ACK, and the server recomputes the hash to check it. Only then does it allocate state.\n\nThe trade-off: some TCP options from the SYN can't be fully preserved in a cookie, so servers usually switch them on only when the queue is under pressure."
+        },
+        {
+          "type": "quiz",
+          "id": "tcp-q1",
+          "question": "Client and server are 80 ms apart (round-trip time). With a fresh TCP connection and a full TLS 1.3 handshake, how long after the client's SYN can the server start sending the HTTP response?",
+          "options": ["80 ms", "120 ms", "200 ms", "240 ms"],
+          "answer": 2,
+          "explanation": "SYN leaves at 0 and the SYN-ACK is back at 80 ms. The client sends ACK + ClientHello, which reaches the server at 120 ms. The server's handshake flight reaches the client at 160 ms. The client sends Finished + GET, which arrives at 200 ms. Only then can the server respond, and the client sees the first byte at 240 ms (3 RTTs)."
+        }
+      ]
+    },
+    {
+      "id": "radar-dynamo",
+      "type": "tech-radar",
+      "label": "classic",
+      "title": "Dynamo: Amazon's highly available key-value store",
+      "summary": "The 2007 paper that showed how to combine consistent hashing, replication, vector clocks and sloppy quorums into a store that stays writable during failures.",
+      "estimatedMinutes": 3,
+      "tags": ["distributed-systems", "databases", "system-design"],
+      "whyItMatters": "Many later key-value and wide-column databases borrowed its partitioning and replication design. It is still one of the clearest real-world uses of today's concept.",
+      "takeaways": [
+        "Partitions with a consistent-hashing ring and virtual nodes, and puts replicas on the next N distinct nodes clockwise.",
+        "Chooses availability under partition, and lets readers reconcile conflicting versions.",
+        "Tunable quorums (R + W > N) trade latency against consistency."
+      ],
+      "relatedConcepts": ["Consistent hashing", "Quorums", "Eventual consistency"],
+      "sources": [
+        { "title": "Dynamo: Amazon's Highly Available Key-value Store", "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf", "publisher": "SOSP 2007 (DeCandia et al.)", "publishedAt": null }
+      ]
+    },
+    {
+      "id": "radar-jump-hash",
+      "type": "tech-radar",
+      "label": "classic",
+      "title": "Jump consistent hash: a ring in five lines",
+      "summary": "A Google paper describing a consistent hash that needs no ring, no memory and no sorted array. It only maps keys to numbered buckets.",
+      "estimatedMinutes": 3,
+      "tags": ["algorithms", "distributed-systems"],
+      "whyItMatters": "It shows the design space beyond the ring: if your shards are numbered 0..N−1 and only grow at the end, you get near-perfect balance with no lookup structure.",
+      "takeaways": [
+        "Uses no memory; computing a bucket takes O(log N) expected time.",
+        "Moves only the minimum ~1/N of keys when a bucket is appended.",
+        "Can't remove an arbitrary middle bucket, so it suits data-storage shards better than ephemeral caches."
+      ],
+      "relatedConcepts": ["Consistent hashing", "Sharding"],
+      "sources": [
+        { "title": "A Fast, Minimal Memory, Consistent Hash Algorithm", "url": "https://arxiv.org/abs/1406.2294", "publisher": "arXiv (Lamping, Veach)", "publishedAt": null }
+      ]
+    },
+    {
+      "id": "radar-bounded-loads",
+      "type": "tech-radar",
+      "label": "classic",
+      "title": "Consistent hashing with bounded loads",
+      "summary": "A small change to the ring: cap each server at (1+ε) times the average load and send overflow keys to the next server.",
+      "estimatedMinutes": 3,
+      "tags": ["algorithms", "distributed-systems", "backend"],
+      "whyItMatters": "Plain consistent hashing says nothing about hot spots. A load cap keeps the minimal-movement property while preventing any one server from getting overloaded.",
+      "takeaways": [
+        "A cap of ε trades a little extra movement for a hard bound on per-server load.",
+        "Overflow works like linear probing on the ring: try the next server clockwise.",
+        "Useful when request load, not key count, is what needs balancing."
+      ],
+      "relatedConcepts": ["Consistent hashing", "Load balancing", "Linear probing"],
+      "sources": [
+        { "title": "Consistent Hashing with Bounded Loads", "url": "https://arxiv.org/abs/1608.01350", "publisher": "arXiv (Mirrokni, Thorup, Zadimoghaddam)", "publishedAt": null }
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "type": "game",
+      "gameId": "complexity-race",
+      "title": "Complexity Race",
+      "summary": "Read a snippet, pick its time complexity. Eight rounds, no timer unless you turn it on.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": ["algorithms", "coding-interviews", "critical-thinking"],
+      "rounds": 8
+    },
+    {
+      "id": "game-binary",
+      "type": "game",
+      "gameId": "binary-sprint",
+      "title": "Binary Sprint",
+      "summary": "Convert between binary, decimal and hex. A warm-up for bitmasks and hash arithmetic.",
+      "estimatedMinutes": 2,
+      "difficulty": "beginner",
+      "tags": ["mathematics", "cs-fundamentals"],
+      "rounds": 10
+    },
+    {
+      "id": "game-memory",
+      "type": "game",
+      "gameId": "memory-grid",
+      "title": "Memory Grid",
+      "summary": "Watch a sequence of tiles light up, then tap them back in order. Each round adds one tile.",
+      "estimatedMinutes": 2,
+      "tags": ["memory", "pattern-recognition"],
+      "rounds": 10
+    },
+    {
+      "id": "game-pattern",
+      "type": "game",
+      "gameId": "pattern-lock",
+      "title": "Pattern Lock",
+      "summary": "Find the rule behind a number sequence and give the next term.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": ["logic", "mathematics", "pattern-recognition"],
+      "rounds": 6
+    }
+  ]
+}

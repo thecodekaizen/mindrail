@@ -1,0 +1,37 @@
+# Daily generation pipeline
+
+One command, `automation/run-daily.sh [YYYY-MM-DD]` (or `npm run daily`), runs the whole pipeline. Each stage lives in its own script, so you can run any stage by hand.
+
+| # | Stage | Where | Output / guarantee |
+| - | --- | --- | --- |
+| 0 | Guard | `run-daily.sh` | Exits 0 if the date is already published; a lock dir stops concurrent runs |
+| 1–3 | Collect, normalise, dedupe | `npm run collect` | `automation/.runs/<date>/candidates.json`: real URLs, dates or `null`, tracking params stripped, URLs already used by past editions removed, failing feeds listed (never summarised) |
+| 4 | Context | `npm run schema` | `content/schemas/edition.schema.json`, generated from zod |
+| 5–7 | Generate | Claude Code headless (`claude -p`) with `automation/DAILY_EDITOR_PROMPT.md` | `automation/.runs/<date>/edition.json` |
+| 8 | Validate | `npm run validate -- <file>` | Schema, references, DSA solution vs tests, sources, editorial checks. On failure the errors go back to the editor, up to 3 attempts |
+| 9–11 | Publish, commit | `npm run publish-edition -- <file> --commit` | Atomic write; refreshes `content/latest.json` and `content/editions/index.json`; commits `content/` only (2-minute timeout) |
+| 12 | Link check | `npm run check-links -- <date>` | ok / WARN (site blocks bots) / FAIL. Reports only |
+| 13 | Deploy, verify | `MINDRAIL_PUSH=1` and `MINDRAIL_SITE_URL=…` | `git push`; Vercel builds (the build re-validates); polls `/content/latest.json` for up to 10 min |
+
+Every run logs to `automation/.runs/<date>/run.log` (git-ignored).
+
+## Scheduling
+
+Run it once a day before the morning commute, for example 05:30 local time, from an **Orca automation** pointed at this repo with the command `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://<your-app>.vercel.app automation/run-daily.sh`. Without Orca, a crontab line does the same:
+
+```
+30 5 * * * cd ~/Code/Projects/mindrail && MINDRAIL_PUSH=1 automation/run-daily.sh >/dev/null 2>&1
+```
+
+**Commit signing:** your git config signs commits with SSH. A scheduled run can only commit if the signing agent can sign without an interactive prompt. Otherwise `publish-edition` times out after 2 minutes, leaves the edition on disk and tells you to commit it by hand.
+
+## Swapping the editor
+
+Set `MINDRAIL_EDITOR_CMD` to any command that reads the prompt on stdin and writes the file named in it (e.g. a Gemini CLI wrapper). The validator, not the model, decides what ships.
+
+## Verified (2026-12-01, in a scratch copy of the repo)
+
+- Collector: 16/16 feeds parsed, 124 new candidates.
+- Happy path with a stub editor: published No. 2, committed, links checked; re-running was a no-op.
+- Broken candidate: 3 attempts, then "giving up; last valid edition stays live", and `latest.json` was unchanged.
+- **Not yet run:** a real `claude -p` generation and a push to Vercel.
