@@ -10,7 +10,7 @@
 - Pipeline dry run in a scratch copy: happy path, idempotent re-run and broken-candidate give-up all pass.
 
 ## Not yet done
-- Real `claude -p` run, Orca schedule. Vercel auto-deploys `main`; the `*-vishnu-sharmas-projects-*` URLs are behind Vercel Authentication.
+- Orca automation `3c418704` (Antigravity, 05:30 IST, follows `automation/ORCA_DAILY.md`) has never produced a real edition; first scheduled run is 2026-12-02. Vercel auto-deploys `main`; the `*-vishnu-sharmas-projects-*` URLs are behind Vercel Authentication.
 - Commits are SSH-signed. Scheduled runs need a signing agent that doesn't prompt; `publish-edition` times out after 2 minutes otherwise.
 - Not checked yet: Safari/iOS.
 

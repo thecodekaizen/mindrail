@@ -15,15 +15,30 @@ One command, `automation/run-daily.sh [YYYY-MM-DD]` (or `npm run daily`), runs t
 
 Every run logs to `automation/.runs/<date>/run.log` (git-ignored).
 
-## Scheduling
+## Scheduling (live)
 
-Run it once a day before the morning commute, for example 05:30 local time, from an **Orca automation** pointed at this repo with the command `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://mindrail-pi.vercel.app automation/run-daily.sh`. Without Orca, a crontab line does the same:
+Orca automation **"MINDRAIL daily edition"** (`3c418704-75db-4412-9fa5-313727f1c8dc`):
+- **Agent:** Antigravity.
+- **Schedule:** daily at 05:30 Asia/Kolkata.
+- **Where it runs:** the existing `main` checkout, so the content commit lands on `main` and Vercel deploys it.
+- **Precheck:** the run is skipped (`skipped_precheck`) when today's edition file already exists.
+- **Prompt:** "follow `automation/ORCA_DAILY.md`". The steps live in the repo, so they are versioned.
+
+The agent is the editor. It runs `automation/run-daily.sh prepare`, writes the edition, then runs `automation/run-daily.sh finish`:
+- Exit 2 means invalid: it fixes the errors and tries again, at most 3 attempts.
+- `prepare` exits 3 when there is nothing to do.
+
+To manage it:
 
 ```
-30 5 * * * cd ~/Code/Projects/mindrail && MINDRAIL_PUSH=1 automation/run-daily.sh >/dev/null 2>&1
+orca automations show 3c418704-75db-4412-9fa5-313727f1c8dc
+orca automations run  3c418704-75db-4412-9fa5-313727f1c8dc   # run now (bypasses the precheck)
+orca automations runs --id 3c418704-75db-4412-9fa5-313727f1c8dc --json
 ```
 
-**Commit signing:** your git config signs commits with SSH. A scheduled run can only commit if the signing agent can sign without an interactive prompt. Otherwise `publish-edition` times out after 2 minutes, leaves the edition on disk and tells you to commit it by hand.
+Without Orca, `automation/run-daily.sh` (full mode) does the same with `claude -p` as the editor, for example from cron.
+
+**Commit signing:** commits are SSH-signed. The key must be in the agent, or in the Keychain via `ssh-add --apple-use-keychain`, so the 05:30 run can sign without a prompt. Otherwise `publish-edition` times out after 2 minutes and leaves the edition on disk.
 
 ## Swapping the editor
 
