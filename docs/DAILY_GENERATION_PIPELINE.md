@@ -17,7 +17,7 @@ Every run logs to `automation/.runs/<date>/run.log` (git-ignored).
 
 ## Scheduling
 
-Run it once a day before the morning commute, for example 05:30 local time, from an **Orca automation** pointed at this repo with the command `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://<your-app>.vercel.app automation/run-daily.sh`. Without Orca, a crontab line does the same:
+Run it once a day before the morning commute, for example 05:30 local time, from an **Orca automation** pointed at this repo with the command `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://mindrail-pi.vercel.app automation/run-daily.sh`. Without Orca, a crontab line does the same:
 
 ```
 30 5 * * * cd ~/Code/Projects/mindrail && MINDRAIL_PUSH=1 automation/run-daily.sh >/dev/null 2>&1
@@ -34,4 +34,5 @@ Set `MINDRAIL_EDITOR_CMD` to any command that reads the prompt on stdin and writ
 - Collector: 16/16 feeds parsed, 124 new candidates.
 - Happy path with a stub editor: published No. 2, committed, links checked; re-running was a no-op.
 - Broken candidate: 3 attempts, then "giving up; last valid edition stays live", and `latest.json` was unchanged.
-- **Not yet run:** a real `claude -p` generation and a push to Vercel.
+- Push to Vercel: commit 14583f8 deployed to https://mindrail-pi.vercel.app.
+- **Not yet run:** a real `claude -p` generation.

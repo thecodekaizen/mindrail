@@ -1,6 +1,6 @@
 # HANDOFF: MINDRAIL
 
-## State (2026-12-01): working first version, staged, commit blocked on SSH key passphrase
+## State (2026-12-01): live at https://mindrail-pi.vercel.app (commit 14583f8)
 - React 19 + TS 7 + Vite 8, static. Edition contract: `src/lib/schema.ts`. Docs: `docs/*.md`.
 - Sample edition No. 1 (hashing theme) is complete. 39 tests pass; typecheck, validate and build are clean.
 - Browser QA on the production build:
@@ -10,7 +10,7 @@
 - Pipeline dry run in a scratch copy: happy path, idempotent re-run and broken-candidate give-up all pass.
 
 ## Not yet done
-- First commit and push: user approved, but signing needs `ssh-add` first. Vercel project is linked to `main`. Then: real `claude -p` run, Orca schedule.
+- Real `claude -p` run, Orca schedule. Vercel auto-deploys `main`; the `*-vishnu-sharmas-projects-*` URLs are behind Vercel Authentication.
 - Commits are SSH-signed. Scheduled runs need a signing agent that doesn't prompt; `publish-edition` times out after 2 minutes otherwise.
 - Not checked yet: Safari/iOS.
 

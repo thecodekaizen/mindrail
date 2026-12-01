@@ -1,5 +1,7 @@
 # MINDRAIL
 
+Live: https://mindrail-pi.vercel.app
+
 A free daily technical learning newspaper for your commute. Each edition has an interactive concept explainer, a DSA problem with tests and a step-through visualizer, an explorable system-design lab, engineering briefs, a tech radar and short brain games. No accounts: preferences and progress stay in your browser.
 
 ## Run it
