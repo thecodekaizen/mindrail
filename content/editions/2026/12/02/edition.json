@@ -1,0 +1,1202 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 2,
+  "date": "2026-12-02",
+  "publishedAt": "2026-12-02T05:30:00+05:30",
+  "headline": "Keep the fast path warm, not stale",
+  "dek": "Why cache invalidation fails under load, how an LRU cache runs in O(1), what a distributed cache needs at half a million ops a second, and how LLM KV caches and SQL materialized views trade memory for speed.",
+  "theme": "Caching: keeping fast paths fresh without melting the source of truth",
+  "editorNote": "Yesterday's edition introduced consistent hashing and sharded caches. Today follows the next layer down: what happens when cached data goes stale or expires all at once, how an LRU cache evicts in O(1), and how the same caching trade-offs show up in LLM inference (KV cache) and data warehouses (materialized views).",
+  "tracks": [
+    "backend",
+    "distributed-systems",
+    "system-design",
+    "dsa",
+    "llm-inference",
+    "data-engineering",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "cache-invalidation",
+      "title": "Cache invalidation and the stampede problem",
+      "summary": "A cache turns slow reads into sub-millisecond lookups, until a popular key expires and a thousand concurrent requests stampede the database at once.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": [
+        "backend",
+        "distributed-systems",
+        "system-design",
+        "databases"
+      ],
+      "learningObjectives": [
+        "Compare cache-aside, write-through and write-back policies",
+        "Explain why a single expired hot key can trigger a cache stampede",
+        "Use request coalescing and TTL jitter to protect the backing store"
+      ],
+      "sources": [],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Putting a cache in front of a database looks simple: read from the cache first, and on a miss, query the database and store the result with a **time-to-live (TTL)**. That pattern—**cache-aside**—works well until two realities collide: data changes, and popular keys expire.\n\nWhen a hot key's TTL hits zero during a traffic spike, hundreds or thousands of application workers miss at the exact same millisecond. Every worker queries the database for the same row, does the same serialization work, and writes the same value back to the cache. That is a **cache stampede** (or thundering herd), and it can knock over a database that was otherwise running comfortably."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Two separate problems",
+          "text": "**Staleness** is serving old data after a write. **Stampede** is recomputing the same missing key in parallel. Fixing staleness with shorter TTLs makes stampedes *more* frequent unless you coalesce misses."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Request coalescing (singleflight): two workers miss on the same expired key, but only one hits the database.",
+            "actors": [
+              "Worker A",
+              "Worker B",
+              "Cache",
+              "Database"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 2,
+                "label": "GET product:42 → miss",
+                "note": "TTL just expired. Worker A registers an in-flight promise for product:42."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "GET product:42 → miss",
+                "note": "Worker B also misses, sees an in-flight fetch for product:42, and awaits the same promise instead of querying the DB."
+              },
+              {
+                "from": 0,
+                "to": 3,
+                "label": "SELECT * FROM products WHERE id = 42",
+                "note": "Only one database query runs, no matter how many workers missed."
+              },
+              {
+                "from": 3,
+                "to": 0,
+                "label": "Row returned",
+                "note": "Worker A receives the fresh row."
+              },
+              {
+                "from": 0,
+                "to": 2,
+                "label": "SET product:42 (TTL 300s + jitter)",
+                "note": "Worker A writes the cache with a jittered TTL so neighbouring keys don't expire together, then resolves the shared promise for Worker B."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Choosing a write policy"
+        },
+        {
+          "type": "prose",
+          "text": "How writes reach the cache determines both your staleness window and your failure modes. In **cache-aside**, the application updates the database and deletes (rather than overwrites) the cache key—deleting avoids a race where two concurrent writes land in opposite orders in the database and the cache. In **write-through**, every write updates the cache and database synchronously, keeping them aligned at the cost of higher write latency. In **write-back**, the cache absorbs writes immediately and flushes them asynchronously, which is fast but risks losing un-flushed writes if a cache node crashes."
+        },
+        {
+          "type": "comparison",
+          "caption": "Three ways to keep cache and store aligned",
+          "columns": [
+            "Policy",
+            "Write latency",
+            "Staleness risk",
+            "Best fit"
+          ],
+          "rows": [
+            [
+              "Cache-aside (invalidate on write)",
+              "Fast (DB only)",
+              "Brief race window on concurrent read + write",
+              "Read-heavy general workloads"
+            ],
+            [
+              "Write-through",
+              "Slower (cache + DB)",
+              "Low (both updated together)",
+              "Configs, sessions, profiles"
+            ],
+            [
+              "Write-back (write-behind)",
+              "Fastest (cache only)",
+              "Data loss risk before async flush",
+              "Counters, high-rate telemetry"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "const inflight = new Map<string, Promise<unknown>>();\n\nexport async function coalesce<T>(key: string, loader: () => Promise<T>): Promise<T> {\n  const existing = inflight.get(key) as Promise<T> | undefined;\n  if (existing) return existing;\n\n  const work = loader().finally(() => inflight.delete(key));\n  inflight.set(key, work);\n  return work;\n}",
+          "caption": "Minimal in-process singleflight helper: deduplicates concurrent misses for the same key."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Setting a cache value on write is safer than deleting it.",
+              "reality": "If write A and write B finish in the DB as A then B, but update the cache as B then A, the cache holds A until the next TTL expiry. Deleting the key lets the next read load the true latest row."
+            },
+            {
+              "myth": "A fixed TTL prevents synchronized expirations.",
+              "reality": "If you warm 10,000 keys at deploy time with `TTL = 300s`, all 10,000 expire together five minutes later. Adding random jitter (e.g. ±10%) spreads the refresh load."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "ci-q1",
+          "question": "A service warms 50,000 cache keys during startup with an exact 600-second TTL. Ten minutes later, database CPU spikes to 100%. What is the most likely cause?",
+          "options": [
+            "The cache evicted keys due to LRU",
+            "All 50,000 keys expired at the same time and triggered a stampede",
+            "Write-back flushes overwhelmed the database",
+            "Consistent hashing remapped the keys"
+          ],
+          "answer": 1,
+          "explanation": "A uniform TTL applied at startup causes all keys to expire in a single wave. Adding random jitter to each TTL breaks the synchronization."
+        },
+        {
+          "type": "quiz",
+          "id": "ci-q2",
+          "question": "Why do cache-aside writers usually DELETE the cache key after updating the database instead of calling SET?",
+          "options": [
+            "DELETE uses less network bandwidth than SET",
+            "SET cannot update a key that already has a TTL",
+            "Concurrent writes can reorder SET calls and leave stale data cached until TTL expiry",
+            "DELETE automatically notifies all read replicas"
+          ],
+          "answer": 2,
+          "explanation": "If two concurrent requests update the DB and cache in opposite orders, SET leaves the older value in the cache. Deleting forces the next miss to fetch the committed state."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Cache stampede",
+              "definition": "Many concurrent requests missing on the same expired key and hitting the backing store simultaneously."
+            },
+            {
+              "term": "Request coalescing (singleflight)",
+              "definition": "Deduplicating concurrent misses for the same key so only one upstream fetch runs and all callers share its result."
+            },
+            {
+              "term": "TTL jitter",
+              "definition": "Adding a small random offset to expiration times so keys populated together do not expire together."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lru-cache",
+      "title": "Design an LRU cache",
+      "summary": "Combine a hash map with insertion-order tracking so both lookup and least-recently-used eviction run in O(1) time.",
+      "estimatedMinutes": 14,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "data-structures",
+        "coding-interviews",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Achieve O(1) average time for both get and put operations",
+        "Track recency order without scanning the cache on eviction",
+        "Handle key updates and capacity-1 edge cases cleanly"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "Implement `runLruCache(capacity, ops)` to simulate a Least Recently Used (LRU) cache.\n\nYou are given a positive integer `capacity` and an array `ops` of operations:\n- `[\"get\", key]`: If `key` exists in the cache, mark it as most recently used and append its value to the output array; otherwise append `-1`.\n- `[\"put\", key, value]`: Insert or update `key` with `value` and mark it as most recently used. If inserting a new key exceeds `capacity`, evict the least recently used key first.\n\nReturn the array of results produced by all `\"get\"` operations.",
+        "constraints": [
+          "1 ≤ capacity ≤ 3,000",
+          "0 ≤ ops.length ≤ 2 × 10⁴",
+          "Keys and values are non-negative integers"
+        ],
+        "examples": [
+          {
+            "input": "capacity = 2, ops = [[\"put\",1,1],[\"put\",2,2],[\"get\",1],[\"put\",3,3],[\"get\",2],[\"put\",4,4],[\"get\",1],[\"get\",3],[\"get\",4]]",
+            "output": "[1, -1, -1, 3, 4]",
+            "explanation": "get(1) refreshes key 1, so put(3,3) evicts key 2. Later put(4,4) evicts key 1."
+          },
+          {
+            "input": "capacity = 1, ops = [[\"put\",1,10],[\"put\",1,20],[\"get\",1],[\"put\",2,30],[\"get\",1],[\"get\",2]]",
+            "output": "[20, -1, 30]",
+            "explanation": "Updating key 1 in place does not trigger eviction; put(2,30) evicts key 1."
+          }
+        ],
+        "patterns": [
+          "Hash map",
+          "Doubly linked list",
+          "Design"
+        ],
+        "hints": [
+          "A plain hash map gives O(1) lookup, but finding the oldest key takes O(n). A linked list gives O(1) eviction at the tail, but O(n) lookup.",
+          "Put them together: the hash map stores key → node (or value in an ordered map), and moving a node to the front on access is O(1).",
+          "In JavaScript, `Map` preserves insertion order: deleting a key and re-inserting it moves it to the most-recent end, and `map.keys().next().value` is the least-recent key.",
+          "When `put` updates an existing key, do not evict—even if the cache is already at `capacity`."
+        ],
+        "functionName": "runLruCache",
+        "params": [
+          "capacity",
+          "ops"
+        ],
+        "starterCode": "function runLruCache(capacity, ops) {\n  // Your code here\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              2,
+              [
+                [
+                  "put",
+                  1,
+                  1
+                ],
+                [
+                  "put",
+                  2,
+                  2
+                ],
+                [
+                  "get",
+                  1
+                ],
+                [
+                  "put",
+                  3,
+                  3
+                ],
+                [
+                  "get",
+                  2
+                ],
+                [
+                  "put",
+                  4,
+                  4
+                ],
+                [
+                  "get",
+                  1
+                ],
+                [
+                  "get",
+                  3
+                ],
+                [
+                  "get",
+                  4
+                ]
+              ]
+            ],
+            "expected": [
+              1,
+              -1,
+              -1,
+              3,
+              4
+            ]
+          },
+          {
+            "args": [
+              1,
+              [
+                [
+                  "put",
+                  1,
+                  10
+                ],
+                [
+                  "put",
+                  1,
+                  20
+                ],
+                [
+                  "get",
+                  1
+                ],
+                [
+                  "put",
+                  2,
+                  30
+                ],
+                [
+                  "get",
+                  1
+                ],
+                [
+                  "get",
+                  2
+                ]
+              ]
+            ],
+            "expected": [
+              20,
+              -1,
+              30
+            ],
+            "label": "capacity 1 and overwrite"
+          },
+          {
+            "args": [
+              2,
+              [
+                [
+                  "get",
+                  99
+                ],
+                [
+                  "put",
+                  1,
+                  5
+                ],
+                [
+                  "put",
+                  2,
+                  6
+                ],
+                [
+                  "put",
+                  1,
+                  50
+                ],
+                [
+                  "put",
+                  3,
+                  7
+                ],
+                [
+                  "get",
+                  2
+                ],
+                [
+                  "get",
+                  1
+                ]
+              ]
+            ],
+            "expected": [
+              -1,
+              -1,
+              50
+            ],
+            "label": "put updates recency"
+          },
+          {
+            "args": [
+              3,
+              [
+                [
+                  "put",
+                  1,
+                  1
+                ],
+                [
+                  "put",
+                  2,
+                  2
+                ],
+                [
+                  "put",
+                  3,
+                  3
+                ],
+                [
+                  "get",
+                  1
+                ],
+                [
+                  "get",
+                  2
+                ],
+                [
+                  "put",
+                  4,
+                  4
+                ],
+                [
+                  "get",
+                  3
+                ],
+                [
+                  "get",
+                  1
+                ]
+              ]
+            ],
+            "expected": [
+              1,
+              2,
+              -1,
+              1
+            ]
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Store entries in a JavaScript `Map`, which maintains keys in insertion order. On `get(key)`, if present, delete and re-insert the entry so it moves to the end (most recently used). On `put(key, value)`, delete any existing entry for `key`, insert `(key, value)` at the end, and if `map.size > capacity`, evict `map.keys().next().value` (the oldest entry at the front). Every operation runs in O(1) average time.",
+        "code": "function runLruCache(capacity, ops) {\n  const cache = new Map();\n  const out = [];\n\n  for (const op of ops) {\n    if (op[0] === 'get') {\n      const key = op[1];\n      if (!cache.has(key)) {\n        out.push(-1);\n      } else {\n        const val = cache.get(key);\n        cache.delete(key);\n        cache.set(key, val);\n        out.push(val);\n      }\n    } else if (op[0] === 'put') {\n      const key = op[1];\n      const val = op[2];\n      if (cache.has(key)) cache.delete(key);\n      cache.set(key, val);\n      if (cache.size > capacity) {\n        const oldest = cache.keys().next().value;\n        cache.delete(oldest);\n      }\n    }\n  }\n\n  return out;\n}",
+        "time": "O(1) average per operation, O(n) total for n operations",
+        "space": "O(capacity)",
+        "alternatives": [
+          {
+            "name": "Hash map + custom doubly linked list",
+            "time": "O(1) per op",
+            "space": "O(capacity)",
+            "note": "Required in languages without an insertion-ordered map (e.g. C++ unordered_map + std::list, or Go map + container/list)."
+          },
+          {
+            "name": "Array / linear scan for timestamps",
+            "time": "O(capacity) per eviction",
+            "space": "O(capacity)",
+            "note": "Too slow once capacity reaches thousands."
+          }
+        ],
+        "mistakes": [
+          "Forgetting that `put` on an existing key also refreshes its recency.",
+          "Evicting before checking whether the key already exists (which shrinks the cache by one on an overwrite).",
+          "In a custom doubly linked list, forgetting to update both `head` and `tail` pointers (use dummy sentinel nodes to avoid null checks)."
+        ]
+      }
+    },
+    {
+      "id": "distributed-cache",
+      "title": "Design a distributed cache",
+      "summary": "Scale an in-memory key-value cache across dozens of shards to serve 500k ops/s with sub-millisecond intra-VPC latency, bounded memory, and graceful shard failover.",
+      "estimatedMinutes": 15,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "distributed-systems",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Partition a keyspace across memory shards using consistent hashing",
+        "Separate data-plane lookups from control-plane membership updates",
+        "Mitigate hot keys, memory exhaustion and shard loss"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a multi-tenant distributed in-memory cache service (similar to managed Redis or Memcached) used by internal microservices. Callers issue `get`, `set` (with optional TTL) and `delete` requests.",
+        "functional": [
+          "Store and retrieve arbitrary byte values (up to 1 MB) by string key",
+          "Support per-key TTL expiration and explicit deletes",
+          "Evict keys automatically when a shard reaches its memory limit",
+          "Support online scaling (adding or removing shards without downtime)"
+        ],
+        "nonFunctional": [
+          "Throughput: 500,000 ops/s peak across the cluster",
+          "Latency: p99 under 2 ms inside the same availability zone",
+          "High availability for reads even if a single shard or zone fails",
+          "Cache is best-effort: data loss on a node crash is acceptable, cascading DB overload is not"
+        ],
+        "capacity": {
+          "writesPerDay": 4320000000,
+          "readWriteRatio": 10,
+          "bytesPerRecord": 1024,
+          "retentionYears": 1,
+          "peakFactor": 3,
+          "note": "Assumptions: ~50k writes/s and ~450k reads/s (10:1 read/write ratio, ~500k ops/s total) with 1 KB average values. 100 million hot keys ≈ 100 GB of raw payload, plus ~30% hash-table and metadata overhead ≈ 130 GB RAM across e.g. 16 shards of 16 GB each (leaving headroom for replication/spikes)."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core path",
+            "description": "A routing layer hashes keys onto memory shards that evict via LRU and expire via TTL."
+          },
+          {
+            "id": "scale",
+            "label": "Sharding & replicas",
+            "description": "Add a cluster coordinator for consistent-hashing ring membership and read replicas per shard."
+          },
+          {
+            "id": "resilience",
+            "label": "Hot keys & observability",
+            "description": "Track hot-key skew and saturation asynchronously without slowing down the data plane."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "App service",
+            "kind": "client",
+            "stage": "core",
+            "x": 4,
+            "y": 50,
+            "responsibility": "Application workers issuing `get`, `set` and `delete` over persistent TCP connections.",
+            "details": [
+              "May keep a tiny in-process L1 cache (1–5 s TTL) for ultra-hot keys."
+            ]
+          },
+          {
+            "id": "router",
+            "label": "Routing proxy / SDK",
+            "kind": "edge",
+            "stage": "core",
+            "x": 26,
+            "y": 50,
+            "responsibility": "Computes `hash(key)` on the ring and forwards the command directly to the owning shard.",
+            "details": [
+              "Stateless and horizontally scaled, or embedded in the client SDK to save a network hop.",
+              "Caches the cluster slot map locally and refreshes only on topology changes."
+            ]
+          },
+          {
+            "id": "shard-primary",
+            "label": "Cache shard (primary)",
+            "kind": "cache",
+            "stage": "core",
+            "x": 52,
+            "y": 28,
+            "responsibility": "In-memory hash table owning a slice of the ring. Handles writes, TTL expiry and LRU eviction.",
+            "details": [
+              "Uses a single-threaded event loop (like Redis) or sharded slab allocator (like Memcached) to avoid lock contention.",
+              "Combines lazy TTL expiry (check on read) with periodic random sampling to reclaim expired memory."
+            ]
+          },
+          {
+            "id": "shard-replica",
+            "label": "Read replica",
+            "kind": "cache",
+            "stage": "scale",
+            "x": 78,
+            "y": 28,
+            "responsibility": "Asynchronous replica in another availability zone; serves read traffic and promotes on primary failure.",
+            "details": [
+              "Async replication keeps write latency low at the cost of a small replication lag window."
+            ]
+          },
+          {
+            "id": "config",
+            "label": "Cluster coordinator",
+            "kind": "service",
+            "stage": "scale",
+            "x": 52,
+            "y": 78,
+            "responsibility": "Raft/consensus metadata store (e.g. etcd) tracking shard health and ring ownership.",
+            "details": [
+              "Off the hot path: only consulted on node join/leave or failover.",
+              "Drives replica promotion when heartbeats time out."
+            ]
+          },
+          {
+            "id": "metrics",
+            "label": "Telemetry & hot-key monitor",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 78,
+            "y": 78,
+            "responsibility": "Aggregates sampled key-access sketches, hit rates and memory pressure per shard.",
+            "details": [
+              "Uses probabilistic sketches (e.g. Count-Min Sketch) so hot-key detection costs bounded memory."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "router"
+          },
+          {
+            "from": "router",
+            "to": "shard-primary"
+          },
+          {
+            "from": "router",
+            "to": "shard-replica"
+          },
+          {
+            "from": "shard-primary",
+            "to": "shard-replica"
+          },
+          {
+            "from": "config",
+            "to": "router"
+          },
+          {
+            "from": "config",
+            "to": "shard-primary"
+          },
+          {
+            "from": "shard-primary",
+            "to": "metrics"
+          }
+        ],
+        "flows": [
+          {
+            "id": "read-hit",
+            "label": "Read (cache hit)",
+            "steps": [
+              {
+                "from": "client",
+                "to": "router",
+                "label": "GET user:1042"
+              },
+              {
+                "from": "router",
+                "to": "shard-primary",
+                "label": "Hash key → shard 7"
+              },
+              {
+                "from": "shard-primary",
+                "to": "client",
+                "label": "Return value + refresh LRU"
+              }
+            ]
+          },
+          {
+            "id": "write-ttl",
+            "label": "Write with TTL",
+            "steps": [
+              {
+                "from": "client",
+                "to": "router",
+                "label": "SET user:1042 (TTL 300s)"
+              },
+              {
+                "from": "router",
+                "to": "shard-primary",
+                "label": "Write to primary shard 7"
+              },
+              {
+                "from": "shard-primary",
+                "to": "shard-replica",
+                "label": "Async replicate mutation"
+              },
+              {
+                "from": "shard-primary",
+                "to": "client",
+                "label": "OK"
+              }
+            ]
+          },
+          {
+            "id": "failover",
+            "label": "Primary shard fails",
+            "steps": [
+              {
+                "from": "config",
+                "to": "shard-replica",
+                "label": "Heartbeat missed → promote replica"
+              },
+              {
+                "from": "config",
+                "to": "router",
+                "label": "Push updated slot map"
+              },
+              {
+                "from": "router",
+                "to": "shard-replica",
+                "label": "Route reads & writes to promoted shard"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "hot-key-overload",
+            "label": "Single viral key saturates one shard",
+            "affected": [
+              "shard-primary"
+            ],
+            "impact": "One shard hits 100% CPU while the other 15 sit idle, spiking p99 latency for every key on that shard.",
+            "mitigation": "Spread reads to replicas, add a short-lived L1 in-process cache in callers, or suffix hot keys (`key#0..k`) across shards."
+          },
+          {
+            "id": "primary-crash",
+            "label": "Primary shard crashes",
+            "affected": [
+              "shard-primary",
+              "shard-replica"
+            ],
+            "impact": "Writes made in the last few milliseconds of async replication lag may be lost; brief bump in misses during promotion.",
+            "mitigation": "Cross-AZ read replica promotion via the coordinator; callers fall back to the backing DB with request coalescing."
+          },
+          {
+            "id": "memory-full",
+            "label": "Shard hits maxmemory",
+            "affected": [
+              "shard-primary"
+            ],
+            "impact": "Eviction rate climbs and hit ratio drops, pushing more read load onto the backing database.",
+            "mitigation": "Approximate LRU/LFU eviction, alert on eviction spikes, and add shards via consistent hashing."
+          }
+        ],
+        "api": [
+          {
+            "method": "GET",
+            "path": "/v1/cache/{key}",
+            "description": "Fetch value if present and unexpired; returns 404 on miss."
+          },
+          {
+            "method": "PUT",
+            "path": "/v1/cache/{key}",
+            "description": "Set value with optional `ttlSeconds`."
+          },
+          {
+            "method": "DELETE",
+            "path": "/v1/cache/{key}",
+            "description": "Invalidate a key immediately."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "cache_entry",
+            "note": "Stored in-memory on the owning shard; never persisted to disk on the hot path.",
+            "fields": [
+              {
+                "name": "key",
+                "type": "string",
+                "note": "hashed to select shard"
+              },
+              {
+                "name": "value",
+                "type": "bytes",
+                "note": "capped at 1 MB"
+              },
+              {
+                "name": "expires_at",
+                "type": "int64?",
+                "note": "epoch ms, null = no TTL"
+              },
+              {
+                "name": "lru_clock",
+                "type": "uint32",
+                "note": "approximated recency / frequency metadata"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "routing-placement",
+            "question": "Where should consistent-hashing routing live?",
+            "options": [
+              {
+                "label": "Smart client SDK (or sidecar) with cached slot map",
+                "verdict": "strong",
+                "feedback": "Removes an extra network hop on every lookup, keeping p99 under 2 ms."
+              },
+              {
+                "label": "Centralized proxy tier",
+                "verdict": "workable",
+                "feedback": "Keeps client libraries thin across many languages, at the cost of one extra hop and another tier to scale."
+              },
+              {
+                "label": "Query the coordinator on every request",
+                "verdict": "weak",
+                "feedback": "Turns a Raft store into a 500k ops/s bottleneck."
+              }
+            ]
+          },
+          {
+            "id": "eviction-policy",
+            "question": "How should a full shard pick keys to evict?",
+            "options": [
+              {
+                "label": "Sampled LRU / LFU (check N random keys, evict coldest)",
+                "verdict": "strong",
+                "feedback": "Close to exact LRU/LFU without paying pointer overhead per entry in a huge hash table."
+              },
+              {
+                "label": "Reject all writes once full",
+                "verdict": "weak",
+                "feedback": "New hot items can never enter the cache while stale items sit idle."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Network packets per second and NIC interrupts before CPU is saturated.",
+          "Hot keys skewing traffic onto a single shard.",
+          "Large values (> 100 KB) causing head-of-line blocking on single-threaded shards."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Async replication over sync replication",
+            "pro": "Sub-millisecond writes without cross-AZ round trips",
+            "con": "Recent writes can be lost on sudden primary failure"
+          },
+          {
+            "choice": "Smart client over central proxy",
+            "pro": "One fewer network hop and no proxy bottleneck",
+            "con": "Topology logic must be maintained in each language SDK"
+          }
+        ],
+        "interviewPoints": [
+          "Separate the data plane (client → shard) from the control plane (coordinator).",
+          "Size RAM with hash-table overhead and headroom, not just raw payload bytes.",
+          "Explain how consistent hashing, read replicas and L1 caching each tackle a different failure mode."
+        ]
+      }
+    },
+    {
+      "id": "kv-cache-llm-inference",
+      "title": "Why LLM serving is a caching problem: the KV cache",
+      "summary": "Autoregressive decoding would recompute every prior token's keys and values on every step. Caching them turns quadratic attention work into linear work—at the cost of GPU memory.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Explain why autoregressive token generation repeats key and value projections",
+        "Estimate how KV cache memory scales with sequence length and batch size",
+        "Understand how prefix caching reuses shared prompts across requests"
+      ],
+      "sources": [
+        {
+          "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+          "url": "https://arxiv.org/abs/2309.06180",
+          "publisher": "SOSP 2023 (Kwon et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · AI Infrastructure",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When a transformer generates text, it produces one token at a time. At step `t`, the new token's query vector attends to the **key (`K`)** and **value (`V`)** vectors of all `t - 1` previous tokens in every layer.\n\nBecause causal attention never lets a future token change a past token's `K` or `V` vector, recomputing them on every step would waste massive GPU compute. Instead, inference servers store each request's past `K` and `V` tensors in GPU HBM—the **KV cache**."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Compute-bound vs memory-bound",
+          "text": "The KV cache trades **GPU memory capacity** for **FLOPs**. During token-by-token decode, each step reads the entire KV cache from HBM to generate a single token, making decode **memory-bandwidth bound** rather than compute-bound."
+        },
+        {
+          "type": "comparison",
+          "caption": "How KV cache behaves across the two phases of LLM inference",
+          "columns": [
+            "Phase",
+            "What happens",
+            "KV cache role",
+            "Primary bottleneck"
+          ],
+          "rows": [
+            [
+              "Prefill",
+              "Processes the entire input prompt in parallel",
+              "Populates the initial KV cache for all prompt tokens",
+              "GPU compute (matrix multiplications)"
+            ],
+            [
+              "Decode",
+              "Generates one output token per step",
+              "Reads all cached K/V tensors and appends 1 token",
+              "GPU HBM memory bandwidth and capacity"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "function kvBytesPerToken(layers: number, kvHeads: number, headDim: number, bytes = 2): number {\n  // 2 for Key + Value; bytes = 2 for FP16/BF16\n  return 2 * layers * kvHeads * headDim * bytes;\n}",
+          "caption": "Estimating KV cache memory per token (before GQA/MQA reductions): 2 tensors (K and V) × layers × heads × headDim × bytesPerElement."
+        },
+        {
+          "type": "prose",
+          "text": "Just like a web cache, KV caches can be **shared across requests**. If a thousand user requests share the same 4,000-token system prompt or few-shot examples, **prefix caching** hashes each fixed-size KV block by its token prefix and reuses those blocks instead of re-running prefill—cutting time-to-first-token while keeping isolation per suffix."
+        },
+        {
+          "type": "quiz",
+          "id": "kv-q1",
+          "question": "Why does the KV cache make autoregressive decode memory-bandwidth bound?",
+          "options": [
+            "The GPU must re-run the tokenizer on every step",
+            "Each generated token requires streaming the model weights and the entire KV cache from HBM for very little arithmetic",
+            "The CPU must copy weights over PCIe on every token",
+            "KV tensors cannot be stored in FP16"
+          ],
+          "answer": 1,
+          "explanation": "Generating one token performs matrix-vector operations rather than large matrix-matrix multiplies, so reading weights and cached K/V tensors from HBM dominates step time."
+        }
+      ]
+    },
+    {
+      "id": "materialized-views-incremental",
+      "title": "Materialized views: caching SQL queries that stay fresh",
+      "summary": "A regular view re-runs its query on every read; a materialized view caches the result on disk. The real engineering trade-off is how—and how often—you refresh it.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-engineering",
+        "sql",
+        "olap",
+        "data-warehousing",
+        "databases"
+      ],
+      "learningObjectives": [
+        "Distinguish logical views, full-refresh materialized views and incremental materialized views",
+        "Identify when pre-aggregation beats ad-hoc OLAP queries",
+        "Reason about staleness windows and write amplification in analytical pipelines"
+      ],
+      "sources": [
+        {
+          "title": "PostgreSQL Documentation: Materialized Views",
+          "url": "https://www.postgresql.org/docs/current/rules-materializedviews.html",
+          "publisher": "PostgreSQL Global Development Group",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · Data Engineering",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Dashboards and internal tools often run the same expensive `GROUP BY` and `JOIN` queries over billions of rows. A standard SQL `VIEW` is just a saved query alias—it saves typing, not compute. A **materialized view (MV)** persists the query's output table so reads hit precomputed rows instead of scanning raw events."
+        },
+        {
+          "type": "comparison",
+          "caption": "Choosing the right level of query caching",
+          "columns": [
+            "Mechanism",
+            "Read speed",
+            "Freshness",
+            "Refresh cost"
+          ],
+          "rows": [
+            [
+              "Standard VIEW",
+              "Slow (full scan/join per read)",
+              "Always live",
+              "None on write"
+            ],
+            [
+              "Full-refresh MV",
+              "Fast (precomputed table)",
+              "Stale until scheduled refresh",
+              "Recomputes entire query each run"
+            ],
+            [
+              "Incremental MV",
+              "Fast (precomputed table)",
+              "Near-real-time (seconds to minutes)",
+              "Processes only new/changed rows (deltas)"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "warning",
+          "title": "Not every query refreshes incrementally",
+          "text": "Distributive aggregates like `COUNT` and `SUM` are easy to update from deltas. Non-monotonic operations—like `COUNT(DISTINCT user_id)` or `MEDIAN`—require either full recomputation or probabilistic sketches like HyperLogLog."
+        },
+        {
+          "type": "quiz",
+          "id": "mv-q1",
+          "question": "Which aggregation is hardest to maintain in an incremental materialized view without approximations?",
+          "options": [
+            "SUM(revenue)",
+            "COUNT(*)",
+            "COUNT(DISTINCT user_id)",
+            "MAX(event_timestamp) on append-only data"
+          ],
+          "answer": 2,
+          "explanation": "Exact distinct counts require knowing whether a newly arrived user_id was already seen in earlier partitions, whereas SUM, COUNT(*) and append-only MAX combine cleanly."
+        }
+      ]
+    },
+    {
+      "id": "radar-arcodash",
+      "title": "arcodash 0.2: SQL dashboards with scheduled data checks",
+      "summary": "An open-source tool that pairs PostgreSQL-backed SQL dashboards with scheduled freshness, null-rate and row-count checks on the same scheduler.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "data-engineering",
+        "sql",
+        "data-quality",
+        "databases",
+        "open-source"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "arcodash 0.2: open-source SQL dashboards with scheduled data checks, with PostgreSQL support",
+          "url": "https://postgresql.org/about/news/arcodash-02-open-source-sql-dashboards-with-scheduled-data-checks-with-postgresql-support-3453",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-11-30"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Data dashboards become silent liabilities when upstream pipelines lag or drop rows. Bundling data-quality assertions directly with dashboard schedules catches stale or broken metrics before readers do.",
+      "takeaways": [
+        "Runs freshness, null-rate and row-count checks on the same cadence as dashboard queries.",
+        "Targets PostgreSQL and SQL sources without requiring a separate observability platform.",
+        "Open-source (AGPL-3.0) 0.2 release."
+      ],
+      "relatedConcepts": [
+        "Data quality",
+        "SQL",
+        "Observability"
+      ]
+    },
+    {
+      "id": "radar-copilot-review",
+      "title": "Multi-agent code review: combining independent reviewers",
+      "summary": "GitHub Engineering shares how Copilot code review runs independent AI reviewer agents and aggregates their findings to improve recall while keeping false-positive noise down.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-agents",
+        "ai-evaluation",
+        "ai-engineering"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "More agents, fewer blind spots: Inside GitHub Copilot code review",
+          "url": "https://blog.github.com/ai-and-ml/github-copilot/more-agents-fewer-blind-spots-inside-github-copilot-code-review",
+          "publisher": "GitHub Blog: Engineering",
+          "publishedAt": "2026-11-30"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Single-pass LLM reviewers either miss subtle bugs or flood pull requests with nitpicks. Splitting review across specialized passes and filtering/ranking outputs is emerging as a standard pattern for production agent evaluation.",
+      "takeaways": [
+        "Independent reviewer agents look at changes from different angles to reduce blind spots.",
+        "Aggregation and filtering are essential to keep signal-to-noise high for human developers.",
+        "Highlights the shift from single prompts to multi-agent evaluation pipelines."
+      ],
+      "relatedConcepts": [
+        "AI agents",
+        "AI evaluation",
+        "Signal-to-noise ratio"
+      ]
+    },
+    {
+      "id": "radar-cloudflare-agent-search",
+      "title": "Cloudflare introduces Search for Agents",
+      "summary": "A one-toggle indexing and discoverable search API for websites, built with native HTTP QUERY support so AI agents can retrieve site content cleanly.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-agents",
+        "ai-platform",
+        "networking"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Introducing Search for Agents",
+          "url": "https://blog.cloudflare.com/search-for-agents",
+          "publisher": "Cloudflare Blog",
+          "publishedAt": "2026-11-25"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "As AI agents fetch web documentation and live pages, scraping raw HTML is brittle and slow. Edge-hosted, agent-discoverable search endpoints turn edge caches into structured retrieval layers.",
+      "takeaways": [
+        "Provides automatic content indexing and a discoverable search endpoint at the edge.",
+        "Adopts native HTTP QUERY semantics for structured, cacheable read queries with a request body.",
+        "Signals growing convergence between CDN edge caching and agent retrieval."
+      ],
+      "relatedConcepts": [
+        "Edge caching",
+        "AI agents",
+        "HTTP QUERY"
+      ]
+    },
+    {
+      "id": "radar-omokage-gpu",
+      "title": "Omokage: how coding agents optimize GPU HPC kernels",
+      "summary": "A sandbox-based inspection framework from arXiv cs.DC that evaluates not just final speedups, but the step-by-step strategies coding agents use to optimize GPU kernels.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "gpu-computing",
+        "ai-agents",
+        "ai-evaluation"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Omokage: Understanding How Agents Develop and Optimize HPC Kernels on GPUs",
+          "url": "https://arxiv.org/abs/2611.39217",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-01"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Benchmarking coding agents only on final pass/fail or speedup hides whether they reason about memory coalescing, shared-memory caching or just get lucky. Process-level evals help diagnose where agentic performance engineering breaks down.",
+      "takeaways": [
+        "Moves beyond fixed-budget end-to-end speedup numbers to inspect optimization trajectories.",
+        "Evaluates general coding agents on GPU high-performance computing kernels.",
+        "Relevant to teams building automated kernel-tuning and AI infra eval harnesses."
+      ],
+      "relatedConcepts": [
+        "GPU computing",
+        "AI evaluation",
+        "Kernel optimization"
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "title": "Complexity Race",
+      "summary": "Read a snippet, pick its time complexity. Eight rounds to keep Big-O intuition sharp.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "algorithms",
+        "coding-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "complexity-race",
+      "rounds": 8
+    },
+    {
+      "id": "game-pattern",
+      "title": "Pattern Lock",
+      "summary": "Find the rule behind a number sequence and give the next term.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "logic",
+        "mathematics",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "pattern-lock",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Rendezvous hashing: consistent hashing without a ring",
+      "track": "distributed-systems"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Prefill vs decode: why LLM latency has two phases",
+      "track": "llm-inference"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Event-time vs processing-time in stream pipelines",
+      "track": "stream-processing"
+    }
+  ]
+}

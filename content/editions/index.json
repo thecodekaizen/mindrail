@@ -2,6 +2,146 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-02",
+      "editionNumber": 2,
+      "headline": "Keep the fast path warm, not stale",
+      "theme": "Caching: keeping fast paths fresh without melting the source of truth",
+      "tracks": [
+        "backend",
+        "distributed-systems",
+        "system-design",
+        "dsa",
+        "llm-inference",
+        "data-engineering",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/02/edition.json",
+      "sections": [
+        {
+          "id": "cache-invalidation",
+          "type": "concept",
+          "title": "Cache invalidation and the stampede problem",
+          "tags": [
+            "backend",
+            "distributed-systems",
+            "system-design",
+            "databases"
+          ]
+        },
+        {
+          "id": "lru-cache",
+          "type": "dsa",
+          "title": "Design an LRU cache",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews",
+            "backend"
+          ]
+        },
+        {
+          "id": "distributed-cache",
+          "type": "system-design",
+          "title": "Design a distributed cache",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "backend"
+          ]
+        },
+        {
+          "id": "kv-cache-llm-inference",
+          "type": "brief",
+          "title": "Why LLM serving is a caching problem: the KV cache",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "materialized-views-incremental",
+          "type": "brief",
+          "title": "Materialized views: caching SQL queries that stay fresh",
+          "tags": [
+            "data-engineering",
+            "sql",
+            "olap",
+            "data-warehousing",
+            "databases"
+          ]
+        },
+        {
+          "id": "radar-arcodash",
+          "type": "tech-radar",
+          "title": "arcodash 0.2: SQL dashboards with scheduled data checks",
+          "tags": [
+            "data-engineering",
+            "sql",
+            "data-quality",
+            "databases",
+            "open-source"
+          ]
+        },
+        {
+          "id": "radar-copilot-review",
+          "type": "tech-radar",
+          "title": "Multi-agent code review: combining independent reviewers",
+          "tags": [
+            "ai-agents",
+            "ai-evaluation",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "radar-cloudflare-agent-search",
+          "type": "tech-radar",
+          "title": "Cloudflare introduces Search for Agents",
+          "tags": [
+            "ai-agents",
+            "ai-platform",
+            "networking"
+          ]
+        },
+        {
+          "id": "radar-omokage-gpu",
+          "type": "tech-radar",
+          "title": "Omokage: how coding agents optimize GPU HPC kernels",
+          "tags": [
+            "gpu-computing",
+            "ai-agents",
+            "ai-evaluation"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-01",
       "editionNumber": 1,
       "headline": "Add a server, move a sliver",
