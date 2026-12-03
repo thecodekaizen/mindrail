@@ -1,0 +1,1020 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 3,
+  "date": "2026-12-03",
+  "publishedAt": "2026-12-03T07:55:00+05:30",
+  "headline": "When waiting beats computing",
+  "dek": "Why queueing delay explodes before CPU hits 100%, how greedy task scheduling avoids idle gaps, how to design a distributed rate limiter, and why LLM inference and stream pipelines split latency into two phases.",
+  "theme": "Queueing, scheduling & two-phase latency: keeping tail latency bounded under load",
+  "editorNote": "Yesterday's edition explored caching and KV caches. Today follows the next bottleneck: what happens when requests queue up, how schedulers pack work around cooldowns and rate limits, and why both LLM serving (prefill vs decode) and stream processing (event-time vs processing-time) separate two distinct clocks.",
+  "tracks": [
+    "distributed-systems",
+    "backend",
+    "system-design",
+    "dsa",
+    "llm-inference",
+    "data-engineering",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "queueing-backpressure",
+      "title": "Backpressure, queueing delay, and Little's Law",
+      "summary": "Systems rarely fail linearly: tail latency stays flat until utilization nears saturation, then unbounded queues turn a brief spike into a cascading outage.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": [
+        "distributed-systems",
+        "backend",
+        "system-design",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [
+        "Apply Little's Law (L = λ × W) to relate concurrency, throughput and latency",
+        "Explain why queueing delay grows non-linearly as utilization approaches 100%",
+        "Choose between bounded queues, load shedding and backpressure"
+      ],
+      "sources": [],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "A service running at 50% CPU feels snappy. At 80%, it still passes health checks. At 95%, p99 latency shoots from 15 ms to 15 seconds—even though each request still takes the same 10 ms of CPU work. The culprit is **queueing delay**: requests spend almost all their time waiting in line for a busy worker.\n\n**Little's Law** captures this balance for any stable system: `L = λ × W`, where `L` is the average number of requests in flight (concurrency), `λ` is the arrival rate (requests/sec), and `W` is the average time a request spends in the system. If your workers can only process 1,000 req/s and 1,100 req/s arrive for a minute, `L` grows by 100 requests every second—and `W` grows right along with it."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Why 80% utilization is already dangerous",
+          "text": "In a classic single-server queue with random arrivals (M/M/1), average wait time scales roughly as `ρ / (1 - ρ)`, where `ρ` is utilization. Moving from `ρ = 0.5` to `ρ = 0.9` multiplies queueing delay by **9×**."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Bounded queue + backpressure: shedding excess load early keeps latency healthy for admitted requests.",
+            "actors": [
+              "Client",
+              "API Gateway",
+              "Bounded Queue",
+              "Worker Pool"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "POST /infer (normal load)",
+                "note": "Queue depth is 3 / 64. Request is admitted immediately."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Enqueue job #4",
+                "note": "Bounded queue accepts the item without blocking."
+              },
+              {
+                "from": 2,
+                "to": 3,
+                "label": "Dispatch to free worker",
+                "note": "Worker completes in 12 ms; client gets 200 OK."
+              },
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Traffic spike (queue 64 / 64)",
+                "note": "Queue is full. Admitting more work would only make every queued request time out."
+              },
+              {
+                "from": 1,
+                "to": 0,
+                "label": "429 Too Many Requests + Retry-After",
+                "note": "Gateway sheds excess load in <1 ms, protecting workers and keeping admitted p99 flat."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Backpressure vs load shedding"
+        },
+        {
+          "type": "prose",
+          "text": "When producers outpace consumers, you have two healthy options—and one catastrophic one. **Backpressure** slows the producer down (for example, TCP flow control, gRPC stream windowing, or bounded blocking channels) so work stays upstream. **Load shedding** drops or rejects excess requests at the edge (`429` or `503`) so the service stays within its latency SLO. The catastrophic option is an **unbounded queue**: it hides the overload briefly while RAM fills, GC pauses spike, and clients time out and retry—multiplying arrival rate `λ` during an incident."
+        },
+        {
+          "type": "comparison",
+          "caption": "Three responses to overload",
+          "columns": [
+            "Strategy",
+            "What happens to excess work",
+            "Risk if misconfigured",
+            "Best fit"
+          ],
+          "rows": [
+            [
+              "Unbounded queue",
+              "Buffered in memory indefinitely",
+              "OOM crash + retry storm + multi-second tail latency",
+              "Almost never in latency-sensitive paths"
+            ],
+            [
+              "Backpressure",
+              "Caller blocks or slows emission rate",
+              "Can stall upstream pipelines if not bounded",
+              "Batch/stream pipelines, TCP, internal queues"
+            ],
+            [
+              "Load shedding",
+              "Rejected immediately (429 / 503)",
+              "Drops traffic if thresholds are too tight",
+              "Public APIs, user-facing inference endpoints"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "export class BoundedGate {\n  private inFlight = 0;\n  constructor(private readonly maxInFlight: number) {}\n\n  async run<T>(fn: () => Promise<T>): Promise<T> {\n    if (this.inFlight >= this.maxInFlight) {\n      throw new Error('503_SHED_LOAD');\n    }\n    this.inFlight++;\n    try {\n      return await fn();\n    } finally {\n      this.inFlight--;\n    }\n  }\n}",
+          "caption": "A concurrency cap derived from Little's Law: cap in-flight work `L` so wait time `W` stays bounded."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Adding a bigger queue absorbs traffic spikes safely.",
+              "reality": "A larger buffer only helps if the spike is shorter than your timeout budget. For sustained overload, a deep queue means every request waits until the client has already disconnected."
+            },
+            {
+              "myth": "CPU utilization alone tells you whether a service is healthy.",
+              "reality": "Threads can be blocked on locks, I/O or run-queue contention while average CPU looks moderate. Measure queue depth and Linux Pressure Stall Information (PSI) alongside utilization."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "qb-q1",
+          "question": "A service handles 200 req/s with an average response time of 50 ms (0.05 s). By Little's Law, roughly how many requests are in flight on average?",
+          "options": [
+            "4 requests",
+            "10 requests",
+            "40 requests",
+            "200 requests"
+          ],
+          "answer": 1,
+          "explanation": "L = λ × W = 200 req/s × 0.05 s = 10 concurrent requests in flight."
+        },
+        {
+          "type": "quiz",
+          "id": "qb-q2",
+          "question": "Why can automatic client retries without backoff turn a brief slowdown into a full outage?",
+          "options": [
+            "Retries bypass TLS handshakes",
+            "Retries increase the arrival rate λ while the server is already saturated, lengthening queues further",
+            "Retries force the OS to disable TCP congestion control",
+            "Retries always hit a different availability zone"
+          ],
+          "answer": 1,
+          "explanation": "When a server is near saturation, retries add extra arrivals on top of new traffic, pushing λ above capacity and causing queues to grow explosively."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Little's Law",
+              "definition": "L = λ × W: average concurrency equals arrival rate multiplied by average time in the system."
+            },
+            {
+              "term": "Backpressure",
+              "definition": "Signaling upstream producers to slow down when downstream queues or workers are full."
+            },
+            {
+              "term": "Load shedding",
+              "definition": "Intentionally rejecting excess requests early so admitted requests still meet latency SLOs."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task-scheduler-cooldown",
+      "title": "Task scheduler with cooldown",
+      "summary": "Schedule CPU tasks with a mandatory cooldown between identical labels to minimize total execution intervals including idle slots.",
+      "estimatedMinutes": 12,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "data-structures",
+        "coding-interviews"
+      ],
+      "learningObjectives": [
+        "Identify the bottleneck task frequency that dictates minimum schedule length",
+        "Fill cooldown gaps greedily with remaining tasks in O(n) time",
+        "Handle ties among multiple most-frequent tasks and zero-cooldown cases"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "Implement `leastInterval(tasks, n)` to compute the minimum number of CPU intervals needed to finish all tasks.\n\nYou are given an array `tasks` of uppercase task labels (e.g. `\"A\"`, `\"B\"`) and a non-negative integer cooldown `n`. Each interval executes one task or stays idle. Identical tasks must be separated by at least `n` intervals.\n\nReturn the minimum total intervals required to complete every task.",
+        "constraints": [
+          "1 ≤ tasks.length ≤ 10⁴",
+          "tasks[i] is an uppercase English letter ('A'–'Z')",
+          "0 ≤ n ≤ 100"
+        ],
+        "examples": [
+          {
+            "input": "tasks = [\"A\",\"A\",\"A\",\"B\",\"B\",\"B\"], n = 2",
+            "output": "8",
+            "explanation": "One optimal schedule is A → B → idle → A → B → idle → A → B (8 intervals)."
+          },
+          {
+            "input": "tasks = [\"A\",\"A\",\"A\",\"B\",\"B\",\"B\"], n = 0",
+            "output": "6",
+            "explanation": "With zero cooldown, all 6 tasks run back-to-back."
+          },
+          {
+            "input": "tasks = [\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\",\"G\"], n = 2",
+            "output": "16",
+            "explanation": "A's 5 gaps of width 2 hold the remaining tasks plus some idle slots: 5 × 3 + 1 = 16."
+          }
+        ],
+        "patterns": [
+          "Greedy",
+          "Counting",
+          "Scheduling"
+        ],
+        "hints": [
+          "The most frequent task(s) determine the skeleton of the schedule.",
+          "If the highest frequency is `maxFreq`, those tasks create `maxFreq - 1` gaps, each of length `n + 1` (the task itself plus `n` cooldown slots).",
+          "In the final row after the last gap, all tasks that share `maxFreq` must be placed (`maxCount` slots).",
+          "What if there are enough distinct tasks to overflow all the idle slots? Then no idle slots are needed at all, and the answer is `tasks.length`."
+        ],
+        "functionName": "leastInterval",
+        "params": [
+          "tasks",
+          "n"
+        ],
+        "starterCode": "function leastInterval(tasks, n) {\n  // Your code here\n  return 0;\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                "A",
+                "A",
+                "A",
+                "B",
+                "B",
+                "B"
+              ],
+              2
+            ],
+            "expected": 8
+          },
+          {
+            "args": [
+              [
+                "A",
+                "A",
+                "A",
+                "B",
+                "B",
+                "B"
+              ],
+              0
+            ],
+            "expected": 6,
+            "label": "zero cooldown"
+          },
+          {
+            "args": [
+              [
+                "A",
+                "A",
+                "A",
+                "A",
+                "A",
+                "A",
+                "B",
+                "C",
+                "D",
+                "E",
+                "F",
+                "G"
+              ],
+              2
+            ],
+            "expected": 16
+          },
+          {
+            "args": [
+              [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              3
+            ],
+            "expected": 4,
+            "label": "all distinct tasks"
+          },
+          {
+            "args": [
+              [
+                "A"
+              ],
+              5
+            ],
+            "expected": 1,
+            "label": "single task"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Count the frequency of each task label. Let `maxFreq` be the highest count and `maxCount` be the number of task labels tied at `maxFreq`. Placing the most frequent tasks first forms `maxFreq - 1` frames of size `n + 1`, followed by a final partial frame of size `maxCount`. If other tasks overflow those frames, no idle time is needed, so the minimum intervals equal `Math.max(tasks.length, (maxFreq - 1) * (n + 1) + maxCount)`.",
+        "code": "function leastInterval(tasks, n) {\n  const counts = new Map();\n  let maxFreq = 0;\n  for (const t of tasks) {\n    const next = (counts.get(t) || 0) + 1;\n    counts.set(t, next);\n    if (next > maxFreq) maxFreq = next;\n  }\n\n  let maxCount = 0;\n  for (const c of counts.values()) {\n    if (c === maxFreq) maxCount++;\n  }\n\n  const framed = (maxFreq - 1) * (n + 1) + maxCount;\n  return Math.max(tasks.length, framed);\n}",
+        "time": "O(m) where m = tasks.length",
+        "space": "O(1) (at most 26 distinct uppercase letters)",
+        "alternatives": [
+          {
+            "name": "Max-heap + cooldown queue simulation",
+            "time": "O(m log k) where k ≤ 26",
+            "space": "O(k)",
+            "note": "Simulates each tick explicitly; useful if you need to return the actual schedule order rather than just its length."
+          }
+        ],
+        "mistakes": [
+          "Forgetting to take `Math.max(tasks.length, framed)` when there are many distinct tasks and zero idle slots.",
+          "Counting only one task in the final frame instead of all `maxCount` tasks tied at `maxFreq`."
+        ]
+      }
+    },
+    {
+      "id": "distributed-rate-limiter",
+      "title": "Design a distributed rate limiter",
+      "summary": "Enforce per-tenant and per-endpoint quotas across a fleet of API gateways at 200k req/s with sub-millisecond overhead and graceful degradation.",
+      "estimatedMinutes": 14,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "distributed-systems",
+        "backend",
+        "api-design"
+      ],
+      "learningObjectives": [
+        "Compare token bucket, sliding window log and sliding window counter algorithms",
+        "Avoid race conditions on distributed counters using atomic scripts",
+        "Decide between fail-open and fail-closed when the rate-limit store degrades"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a distributed rate-limiting service sitting in front of public and internal APIs. Rules can limit by API key, IP address or tenant tier (e.g. 100 req/s burst 200) and must return standard `429` + `Retry-After` headers.",
+        "functional": [
+          "Enforce configurable quotas by tenant ID, API key, IP or route",
+          "Support bursty traffic via token bucket or sliding window rules",
+          "Return `X-RateLimit-Remaining` and `Retry-After` headers on responses",
+          "Update quota rules dynamically without restarting API gateways"
+        ],
+        "nonFunctional": [
+          "Throughput: 200,000 rate-limit checks/s at peak",
+          "Latency budget: < 2 ms p99 added to the request path",
+          "High availability: a Redis shard blip must not take down the entire API",
+          "Approximate accuracy (±1–2% under failover) is acceptable over blocking all traffic"
+        ],
+        "capacity": {
+          "writesPerDay": 17280000000,
+          "readWriteRatio": 1,
+          "bytesPerRecord": 128,
+          "retentionYears": 1,
+          "peakFactor": 3,
+          "note": "Assumptions: ~200k checks/s peak (~67k avg ≈ 5.8B/day, up to ~17.3B/day at peak rate); each check is an atomic read-modify-write on a counter key (~128 bytes with metadata). 5M active keys × 128 B ≈ 640 MB of hot RAM, easily fitting in a small sharded Redis cluster."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core path",
+            "description": "API gateways evaluate rules locally and execute atomic counter updates in a shared Redis cluster."
+          },
+          {
+            "id": "scale",
+            "label": "Policies & batching",
+            "description": "Gateways cache rule definitions in memory and lease small token batches for ultra-hot tenants."
+          },
+          {
+            "id": "resilience",
+            "label": "Degradation & observability",
+            "description": "Fall back to local in-process limits if Redis is unreachable, and emit 429 telemetry asynchronously."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "API client",
+            "kind": "client",
+            "stage": "core",
+            "x": 4,
+            "y": 50,
+            "responsibility": "External or internal callers sending HTTP/gRPC requests.",
+            "details": [
+              "Respects `Retry-After` and exponential backoff on `429`."
+            ]
+          },
+          {
+            "id": "gateway",
+            "label": "API gateway",
+            "kind": "edge",
+            "stage": "core",
+            "x": 28,
+            "y": 50,
+            "responsibility": "Extracts tenant/key, evaluates matching rule, and checks quota before proxying.",
+            "details": [
+              "Keeps compiled rule table in memory; refreshes asynchronously from policy store.",
+              "Can lease small token batches locally to cut Redis round trips for high-QPS tenants."
+            ]
+          },
+          {
+            "id": "redis-counters",
+            "label": "Redis counter shards",
+            "kind": "cache",
+            "stage": "core",
+            "x": 56,
+            "y": 28,
+            "responsibility": "Stores token buckets / sliding window counters and runs atomic Lua scripts.",
+            "details": [
+              "Single-round-trip Lua script reads tokens, refills by elapsed time, and decrements atomically.",
+              "Keys use short TTLs so inactive tenants expire automatically."
+            ]
+          },
+          {
+            "id": "policy-store",
+            "label": "Rule & quota store",
+            "kind": "database",
+            "stage": "scale",
+            "x": 56,
+            "y": 78,
+            "responsibility": "Authoritative store for tenant tiers, route limits and overrides.",
+            "details": [
+              "Publishes rule updates to gateways over pub/sub or short polling—never queried per request."
+            ]
+          },
+          {
+            "id": "backend-api",
+            "label": "Upstream services",
+            "kind": "service",
+            "stage": "core",
+            "x": 82,
+            "y": 28,
+            "responsibility": "Protected application services that only receive admitted traffic.",
+            "details": [
+              "Protected from noisy neighbors and accidental client loops."
+            ]
+          },
+          {
+            "id": "telemetry",
+            "label": "Quota telemetry",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 82,
+            "y": 78,
+            "responsibility": "Aggregates allow/deny counts and top throttled tenants without blocking requests.",
+            "details": [
+              "Alerts on sudden 429 spikes or Redis check timeouts."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "gateway"
+          },
+          {
+            "from": "gateway",
+            "to": "redis-counters"
+          },
+          {
+            "from": "gateway",
+            "to": "backend-api"
+          },
+          {
+            "from": "policy-store",
+            "to": "gateway"
+          },
+          {
+            "from": "gateway",
+            "to": "telemetry"
+          }
+        ],
+        "flows": [
+          {
+            "id": "allow-request",
+            "label": "Allowed request",
+            "steps": [
+              {
+                "from": "client",
+                "to": "gateway",
+                "label": "GET /v1/events (API key)"
+              },
+              {
+                "from": "gateway",
+                "to": "redis-counters",
+                "label": "EVAL token_bucket_lua(key, now)"
+              },
+              {
+                "from": "redis-counters",
+                "to": "gateway",
+                "label": "allowed=1, remaining=42"
+              },
+              {
+                "from": "gateway",
+                "to": "backend-api",
+                "label": "Forward request"
+              }
+            ]
+          },
+          {
+            "id": "throttle-request",
+            "label": "Quota exceeded",
+            "steps": [
+              {
+                "from": "client",
+                "to": "gateway",
+                "label": "GET /v1/events (burst)"
+              },
+              {
+                "from": "gateway",
+                "to": "redis-counters",
+                "label": "EVAL token_bucket_lua(key, now)"
+              },
+              {
+                "from": "redis-counters",
+                "to": "gateway",
+                "label": "allowed=0, retryAfter=1s"
+              },
+              {
+                "from": "gateway",
+                "to": "client",
+                "label": "429 Too Many Requests + Retry-After"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "redis-timeout",
+            "label": "Redis shard unreachable or slow",
+            "affected": [
+              "redis-counters",
+              "gateway"
+            ],
+            "impact": "Waiting on Redis timeouts adds hundreds of milliseconds to every API call.",
+            "mitigation": "Set tight 2–5 ms timeouts, trip a circuit breaker, and fail open to a conservative local per-gateway token bucket."
+          },
+          {
+            "id": "read-modify-race",
+            "label": "Non-atomic GET + SET counter updates",
+            "affected": [
+              "redis-counters"
+            ],
+            "impact": "Concurrent gateways read the same remaining count and allow bursts far above the quota.",
+            "mitigation": "Execute refill-and-decrement inside a single atomic Redis Lua script."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/internal/v1/ratelimit/check",
+            "description": "Check and consume tokens for `(tenantId, route, cost)`."
+          },
+          {
+            "method": "PUT",
+            "path": "/internal/v1/ratelimit/rules/{ruleId}",
+            "description": "Update quota rate and burst capacity; pushed to gateways."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "bucket_state",
+            "note": "Stored as a Redis hash per `(ruleId, subjectKey)` with automatic TTL expiry.",
+            "fields": [
+              {
+                "name": "tokens",
+                "type": "float64",
+                "note": "current available tokens"
+              },
+              {
+                "name": "last_refill_ms",
+                "type": "int64",
+                "note": "epoch ms of last refill"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "algorithm-choice",
+            "question": "Which rate-limiting algorithm fits general APIs best?",
+            "options": [
+              {
+                "label": "Token bucket (or sliding window counter)",
+                "verdict": "strong",
+                "feedback": "Uses O(1) memory per key, supports controlled bursts, and avoids boundary spikes."
+              },
+              {
+                "label": "Sliding window log (store every timestamp)",
+                "verdict": "workable",
+                "feedback": "Exact to the millisecond, but memory scales linearly with request count."
+              },
+              {
+                "label": "Fixed window counter",
+                "verdict": "weak",
+                "feedback": "Allows 2× the quota across a minute boundary (e.g. 59.9s and 60.1s)."
+              }
+            ]
+          },
+          {
+            "id": "redis-failure-mode",
+            "question": "What should the gateway do if Redis times out?",
+            "options": [
+              {
+                "label": "Fail open with local per-gateway fallback limits",
+                "verdict": "strong",
+                "feedback": "Keeps the public API online while still bounding extreme bursts per gateway instance."
+              },
+              {
+                "label": "Fail closed (return 500/429 for all traffic)",
+                "verdict": "weak",
+                "feedback": "Turns a rate-limiter outage into a total API outage."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Cross-AZ network round trips to Redis if gateways and shards aren't co-located.",
+          "Hot-key contention when one massive tenant hits a single Redis shard."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Token leasing at gateway over per-request Redis check",
+            "pro": "Cuts Redis QPS and network latency dramatically for high-volume keys",
+            "con": "Slightly coarser enforcement across multiple gateway instances"
+          },
+          {
+            "choice": "Fail-open over fail-closed",
+            "pro": "Rate-limiter faults don't break legitimate customer traffic",
+            "con": "Brief over-quota bursts are possible during a Redis outage"
+          }
+        ],
+        "interviewPoints": [
+          "Use atomic Lua scripts (not GET followed by SET) to avoid race conditions.",
+          "Contrast fixed-window boundary bursts with token buckets and sliding-window counters.",
+          "Explain fail-open with local fallback vs fail-closed."
+        ]
+      }
+    },
+    {
+      "id": "prefill-vs-decode",
+      "title": "Prefill vs decode: why LLM latency has two phases",
+      "summary": "Time to first token (TTFT) and time per output token (TPOT) stress completely different hardware resources—and mixing them in one batch causes interference.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Distinguish TTFT (prefill) from TPOT (decode) and their hardware bottlenecks",
+        "Explain why a long prompt prefill stalls ongoing decode requests",
+        "Understand how chunked prefill and prefill-decode disaggregation fix interference"
+      ],
+      "sources": [
+        {
+          "title": "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve",
+          "url": "https://arxiv.org/abs/2403.02310",
+          "publisher": "OSDI 2024 (Agrawal et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · AI Infrastructure",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When users call a streaming LLM API, they experience two separate clocks: **Time to First Token (TTFT)**—how long until the first word appears—and **Time Per Output Token (TPOT)**—how smoothly the rest of the answer streams. Those two metrics map directly to the two phases of autoregressive inference: **prefill** and **decode**.\n\nIn **prefill**, the server processes all prompt tokens in parallel using dense matrix-matrix multiplications (`GEMM`), saturating GPU tensor cores. In **decode**, each step generates one token per active request (`GEMV`), so streaming weights and KV caches from HBM memory bandwidth is the bottleneck."
+        },
+        {
+          "type": "comparison",
+          "caption": "Prefill vs decode at a glance",
+          "columns": [
+            "Phase",
+            "User metric",
+            "Hardware bottleneck",
+            "Batching effect"
+          ],
+          "rows": [
+            [
+              "Prefill",
+              "TTFT (Time to First Token)",
+              "GPU compute (FLOPs)",
+              "Single long prompt already saturates compute"
+            ],
+            [
+              "Decode",
+              "TPOT (Time Per Output Token)",
+              "HBM memory bandwidth & KV capacity",
+              "Higher batch size amortizes weight reads"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "warning",
+          "title": "Prefill-decode interference",
+          "text": "If a 16,000-token prompt arrives on the same GPU running 40 decode requests, a naive scheduler pauses all 40 streams for hundreds of milliseconds while prefill runs—spiking TPOT."
+        },
+        {
+          "type": "prose",
+          "text": "Modern serving engines solve this in two ways. **Chunked prefill** slices large prompts into fixed token budgets (for example, 512 tokens per step) and piggybacks decode tokens in the same iteration so decode streams never stall. At larger scale, **prefill-decode disaggregation** assigns separate GPU pools to prefill and decode and transfers the populated KV cache over high-speed interconnects (NVLink/RDMA), letting each pool tune its parallelism and batching independently."
+        },
+        {
+          "type": "quiz",
+          "id": "pd-q1",
+          "question": "Why does chunked prefill improve TPOT (inter-token latency) for concurrent users?",
+          "options": [
+            "It skips computing attention for prompt tokens",
+            "It bounds how long any single prefill iteration can monopolize the GPU before decode steps run",
+            "It moves model weights from HBM into CPU RAM",
+            "It disables the KV cache"
+          ],
+          "answer": 1,
+          "explanation": "Splitting a long prompt into small chunks prevents a single prefill from blocking ongoing decode iterations for hundreds of milliseconds."
+        }
+      ]
+    },
+    {
+      "id": "event-time-vs-processing-time",
+      "title": "Event-time vs processing-time in stream pipelines",
+      "summary": "A stream job that windows by wall-clock time silently scrambles metrics whenever mobile clients go offline or upstream partitions lag. Watermarks fix it.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-engineering",
+        "stream-processing",
+        "event-streaming",
+        "data-pipelines",
+        "olap"
+      ],
+      "learningObjectives": [
+        "Differentiate when an event occurred (event-time) from when the pipeline saw it (processing-time)",
+        "Explain how watermarks track progress in event-time windows",
+        "Trade off completeness against latency using allowed lateness"
+      ],
+      "sources": [
+        {
+          "title": "The Dataflow Model: A Practical Approach to Balancing Correctness, Latency, and Cost in Massive-Scale, Unbounded, Out-of-Order Data Processing",
+          "url": "https://research.google/pubs/pub43864/",
+          "publisher": "VLDB 2015 (Akidau et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · Data Engineering",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Every streaming event carries two timestamps: **event-time** (when the click, payment or sensor reading actually happened) and **processing-time** (the wall-clock time when your Kafka consumer or Flink operator received it). Under normal conditions they differ by milliseconds; during a mobile offline tunnel or a consumer backlog, they can diverge by hours.\n\nIf you aggregate 5-minute revenue windows by **processing-time**, a replayed backlog from 02:00 gets counted as 09:00 revenue. Grouping by **event-time** puts each record in its true historical window—but raises a hard question: *when is a window finished so we can emit a result and free state?*"
+        },
+        {
+          "type": "comparison",
+          "caption": "Choosing a time domain for streaming windows",
+          "columns": [
+            "Time domain",
+            "Reproducibility on replay",
+            "Handles out-of-order data",
+            "Complexity"
+          ],
+          "rows": [
+            [
+              "Processing-time",
+              "Non-deterministic (depends on job speed)",
+              "No",
+              "Low (no watermarks needed)"
+            ],
+            [
+              "Event-time + watermarks",
+              "Deterministic across replays",
+              "Yes (via watermarks & allowed lateness)",
+              "Higher (requires watermark & state TTL tuning)"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "What a watermark actually promises",
+          "text": "A **watermark** `W(t)` is the pipeline's heuristic assertion that no more events with `event_time < t` are expected. Once `W(t)` passes a window's end, the engine emits the window's result."
+        },
+        {
+          "type": "quiz",
+          "id": "et-q1",
+          "question": "What happens if an event arrives with an event-time older than the current watermark, and `allowedLateness` is 0?",
+          "options": [
+            "The pipeline rewinds all upstream Kafka offsets",
+            "The late event is dropped (or routed to a side output) because its window is already closed",
+            "The event's timestamp is overwritten with processing-time",
+            "The watermark moves backward automatically"
+          ],
+          "answer": 1,
+          "explanation": "With zero allowed lateness, once the watermark closes a window and clears its state, late arrivals are dropped or sent to a dead-letter/side output."
+        }
+      ]
+    },
+    {
+      "id": "radar-k8s-psi",
+      "title": "Using Linux PSI to diagnose Kubernetes resource contention",
+      "summary": "The Kubernetes Blog explains how Pressure Stall Information (PSI) reveals when latency-sensitive AI inference pods are waiting for CPU, memory or I/O—even when average CPU looks fine.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "kubernetes",
+        "cloud",
+        "devops",
+        "ai-observability"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Beyond CPU Utilization: Using PSI to Diagnose Kubernetes Resource Contention",
+          "url": "https://kubernetes.io/blog/2026/12/01/using-psi-to-diagnose-kubernetes-resource-contention",
+          "publisher": "Kubernetes Blog",
+          "publishedAt": "2026-12-01"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Average CPU utilization hides queueing on the Linux run queue. PSI directly measures the percentage of time tasks are stalled waiting for CPU, memory or I/O—catching tail-latency contention early.",
+      "takeaways": [
+        "CPU utilization shows how busy cores are, not how long runnable threads are waiting.",
+        "PSI exposes `some` and `full` stall percentages for CPU, memory and I/O.",
+        "Especially valuable for latency-sensitive AI inference services sharing nodes."
+      ],
+      "relatedConcepts": [
+        "Queueing delay",
+        "Kubernetes scheduling",
+        "Observability"
+      ]
+    },
+    {
+      "id": "radar-js2-agentic-inference",
+      "title": "JS²: Joint scheduling & speculative decoding for agentic LLMs",
+      "summary": "An arXiv cs.DC paper examines how agentic LLM workloads shift bottlenecks from decode latency at low concurrency to queueing delay at high concurrency.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "ai-agents",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "JS$^2$: Joint Scheduling and Speculative Decoding for Efficient Agentic LLM Inference",
+          "url": "https://arxiv.org/abs/2611.38629",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-02"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Agent workflows interleave multiple LLM calls with tool execution, making end-to-end Job Completion Time (JCT) the real metric rather than single-request token speed.",
+      "takeaways": [
+        "Identifies a regime shift: decoding latency dominates at low concurrency, while queueing delay dominates at high concurrency.",
+        "Combines request scheduling with speculative decoding to optimize end-to-end agent JCT.",
+        "Highlights why agentic serving needs dependency-aware scheduling."
+      ],
+      "relatedConcepts": [
+        "Speculative decoding",
+        "Queueing delay",
+        "AI agents"
+      ]
+    },
+    {
+      "id": "radar-seqora-explain",
+      "title": "Seqora: PostgreSQL client with free EXPLAIN visualizer",
+      "summary": "A new cross-platform desktop client for PostgreSQL that ships alongside a free web-based EXPLAIN ANALYZE visualizer.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "databases",
+        "sql",
+        "data-engineering"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Seqora: a desktop client for PostgreSQL, with a free EXPLAIN visualizer",
+          "url": "https://postgresql.org/about/news/seqora-a-desktop-client-for-postgresql-with-a-free-explain-visualizer-3458",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-02"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Reading raw nested `EXPLAIN ANALYZE` text hides where row estimates blow up across loops. Visual plan trees make slow joins and sequential scans immediately obvious.",
+      "takeaways": [
+        "Desktop client for Windows, macOS 12+ and Linux with PostgreSQL focus.",
+        "Includes a free web EXPLAIN ANALYZE visualizer supporting JSON and text plans.",
+        "Multiplies row counts across loops so band widths reflect true work."
+      ],
+      "relatedConcepts": [
+        "Query plans",
+        "SQL optimization",
+        "PostgreSQL"
+      ]
+    },
+    {
+      "id": "radar-github-ai-security",
+      "title": "Building securely when AI writes more of the code",
+      "summary": "GitHub Engineering shares how combining deterministic static analysis with AI-powered security review catches vulnerabilities as code velocity rises.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "security",
+        "ai-engineering",
+        "devops"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "How do you build securely when AI is writing more of the code?",
+          "url": "https://blog.github.com/security/application-security/how-do-you-build-securely-when-ai-is-writing-more-of-the-code",
+          "publisher": "GitHub Blog: Engineering",
+          "publishedAt": "2026-12-02"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Faster code generation shifts the bottleneck to review and security verification; pairing deterministic scanners with AI analysis scales checks without replacing human judgment.",
+      "takeaways": [
+        "Static analysis provides repeatable, rule-based coverage for known vulnerability classes.",
+        "AI-assisted security review complements static checks in developer workflows.",
+        "Human judgment remains essential for architectural and trust-boundary decisions."
+      ],
+      "relatedConcepts": [
+        "Application security",
+        "Static analysis",
+        "AI engineering"
+      ]
+    },
+    {
+      "id": "game-binary",
+      "title": "Binary Sprint",
+      "summary": "Convert between binary, decimal and powers of two under a clock.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "mathematics",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "binary-sprint",
+      "rounds": 8
+    },
+    {
+      "id": "game-memory",
+      "title": "Memory Grid",
+      "summary": "Recall highlighted cells in an expanding grid to train working memory.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "memory",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "memory-grid",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Rendezvous hashing: consistent hashing without a ring",
+      "track": "distributed-systems"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Continuous batching and PagedAttention in LLM serving",
+      "track": "llm-inference"
+    },
+    {
+      "when": "Later this week",
+      "topic": "CDC and the transactional outbox pattern",
+      "track": "data-pipelines"
+    }
+  ]
+}

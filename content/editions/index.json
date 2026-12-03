@@ -2,6 +2,144 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-03",
+      "editionNumber": 3,
+      "headline": "When waiting beats computing",
+      "theme": "Queueing, scheduling & two-phase latency: keeping tail latency bounded under load",
+      "tracks": [
+        "distributed-systems",
+        "backend",
+        "system-design",
+        "dsa",
+        "llm-inference",
+        "data-engineering",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/03/edition.json",
+      "sections": [
+        {
+          "id": "queueing-backpressure",
+          "type": "concept",
+          "title": "Backpressure, queueing delay, and Little's Law",
+          "tags": [
+            "distributed-systems",
+            "backend",
+            "system-design",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "task-scheduler-cooldown",
+          "type": "dsa",
+          "title": "Task scheduler with cooldown",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "distributed-rate-limiter",
+          "type": "system-design",
+          "title": "Design a distributed rate limiter",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "backend",
+            "api-design"
+          ]
+        },
+        {
+          "id": "prefill-vs-decode",
+          "type": "brief",
+          "title": "Prefill vs decode: why LLM latency has two phases",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "event-time-vs-processing-time",
+          "type": "brief",
+          "title": "Event-time vs processing-time in stream pipelines",
+          "tags": [
+            "data-engineering",
+            "stream-processing",
+            "event-streaming",
+            "data-pipelines",
+            "olap"
+          ]
+        },
+        {
+          "id": "radar-k8s-psi",
+          "type": "tech-radar",
+          "title": "Using Linux PSI to diagnose Kubernetes resource contention",
+          "tags": [
+            "kubernetes",
+            "cloud",
+            "devops",
+            "ai-observability"
+          ]
+        },
+        {
+          "id": "radar-js2-agentic-inference",
+          "type": "tech-radar",
+          "title": "JS²: Joint scheduling & speculative decoding for agentic LLMs",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "ai-agents",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-seqora-explain",
+          "type": "tech-radar",
+          "title": "Seqora: PostgreSQL client with free EXPLAIN visualizer",
+          "tags": [
+            "databases",
+            "sql",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "radar-github-ai-security",
+          "type": "tech-radar",
+          "title": "Building securely when AI writes more of the code",
+          "tags": [
+            "security",
+            "ai-engineering",
+            "devops"
+          ]
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "cs-fundamentals"
+          ],
+          "gameId": "binary-sprint"
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        }
+      ]
+    },
+    {
       "date": "2026-12-02",
       "editionNumber": 2,
       "headline": "Keep the fast path warm, not stale",
