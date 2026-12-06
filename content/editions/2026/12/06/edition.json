@@ -1,0 +1,1018 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 5,
+  "date": "2026-12-06",
+  "publishedAt": "2026-12-06T15:50:00+05:30",
+  "headline": "Skip the miss, verify the draft",
+  "dek": "How Bloom filters and LSM-trees turn random writes into sequential logs without drowning reads, how bucket sort finds top-K elements in linear time, and how speculative decoding accelerates LLM generation without changing the output distribution.",
+  "theme": "Probabilistic shortcuts, speculative verification & durable logs: doing less work without sacrificing exactness",
+  "editorNote": "Edition 4's Up Next promised Bloom filters & LSM-tree read amplification, write-ahead logs (WAL) with ARIES-style crash recovery, and speculative decoding. Today's edition connects all three around one idea: skip unnecessary work on the common path—via a bit array, a sequential log, or a small draft model—while keeping exact correctness.",
+  "tracks": [
+    "data-engineering",
+    "databases",
+    "system-design",
+    "dsa",
+    "llm-inference",
+    "security",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "bloom-filters",
+      "title": "Bloom filters: probabilistic membership in O(k) bits",
+      "summary": "A compact bit array and k independent hashes let storage engines say \"definitely not here\" in memory—avoiding costly disk reads on missing keys.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-structures",
+        "algorithms",
+        "databases",
+        "data-engineering"
+      ],
+      "learningObjectives": [
+        "Explain why a Bloom filter has zero false negatives but tunable false positives",
+        "Size a Bloom filter using bits per key (m/n) and optimal hash count k = (m/n) ln 2",
+        "Recognize why standard Bloom filters forbid deletion and when to use Cuckoo or counting variants"
+      ],
+      "sources": [],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Imagine an LSM-tree storage engine with 20 sorted SSTable files on disk. A read for `user:9941` checks the in-memory MemTable first; if it misses, the engine would otherwise have to binary-search index blocks across **every** overlapping SSTable on SSD—paying steep **read amplification** just to discover a key does not exist.\n\nA **Bloom filter** eliminates most of those wasted disk seeks. It is a bit array of `m` bits (initially `0`) paired with `k` independent hash functions. Inserting a key sets all `k` bit positions `h₁(key), …, hₖ(key)` to `1`. Querying a key checks those same `k` positions: if **any** bit is `0`, the key was **definitely never inserted**."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "One-sided error is the superpower",
+          "text": "If all `k` bits are `1`, the key *might* be present—other inserted keys could have happened to set those same bits (**false positive**). Because bits are never cleared, a Bloom filter **never produces a false negative**: a `0` bit is a mathematical proof of absence."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "How an LSM-tree uses per-SSTable Bloom filters to skip disk I/O on negative lookups.",
+            "actors": [
+              "Reader",
+              "MemTable",
+              "Bloom Filter (RAM)",
+              "SSTable (SSD)"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "GET user:missing",
+                "note": "Key is not in the active MemTable."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Check k bit positions",
+                "note": "Bit h2(key) is 0 -> definite negative!"
+              },
+              {
+                "from": 2,
+                "to": 0,
+                "label": "Skip SSTable L0 (0 disk reads)",
+                "note": "Engine immediately moves on or returns NotFound."
+              },
+              {
+                "from": 0,
+                "to": 2,
+                "label": "GET user:collision (rare false positive)",
+                "note": "All k bits happen to be 1 from other keys."
+              },
+              {
+                "from": 2,
+                "to": 3,
+                "label": "Read SSTable index + data block",
+                "note": "Disk lookup confirms key is absent; correctness is preserved."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Sizing the filter: bits per key and optimal k"
+        },
+        {
+          "type": "prose",
+          "text": "For `n` keys in `m` bits, the false-positive rate `p` is minimized when `k = (m / n) · ln 2 ≈ 0.693 · (m / n)`. A classic rule of thumb: **~10 bits per key** (`k = 7`) yields roughly a **1% false-positive rate**, regardless of how large each key or value is. Dropping `p` by another 10× (to `0.1%`) costs only ~4.8 extra bits per key—far smaller than storing the full keys in a hash table."
+        },
+        {
+          "type": "comparison",
+          "caption": "Choosing a compact membership filter",
+          "columns": [
+            "Structure",
+            "Space per key (1% FP)",
+            "Supports delete?",
+            "Best fit"
+          ],
+          "rows": [
+            [
+              "Standard Bloom filter",
+              "~9.6 bits",
+              "No (clearing a bit breaks other keys)",
+              "Immutable SSTables, caches, URL blocklists"
+            ],
+            [
+              "Counting Bloom filter",
+              "~38 bits (4-bit counters)",
+              "Yes (decrement counters)",
+              "Mutable in-memory sets with small n"
+            ],
+            [
+              "Cuckoo filter",
+              "~12–13 bits (fingerprint)",
+              "Yes (remove fingerprint)",
+              "Mutable sets needing deletes + high load"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "export class BloomFilter {\n  private bits: Uint8Array;\n  constructor(private m: number, private k: number) {\n    this.bits = new Uint8Array(Math.ceil(m / 8));\n  }\n\n  private hashes(key: string): number[] {\n    let h1 = 0x811c9dc5;\n    let h2 = 0x9e3779b9;\n    for (let i = 0; i < key.length; i++) {\n      const c = key.charCodeAt(i);\n      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;\n      h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;\n    }\n    const out: number[] = [];\n    for (let i = 0; i < this.k; i++) {\n      out.push(((h1 + i * h2) >>> 0) % this.m);\n    }\n    return out;\n  }\n\n  add(key: string): void {\n    for (const pos of this.hashes(key)) {\n      this.bits[pos >>> 3] |= 1 << (pos & 7);\n    }\n  }\n\n  mightContain(key: string): boolean {\n    for (const pos of this.hashes(key)) {\n      if ((this.bits[pos >>> 3] & (1 << (pos & 7))) === 0) return false;\n    }\n    return true;\n  }\n}",
+          "caption": "Kirsch–Mitzenmacher double hashing generates k probes from just two 32-bit hashes."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Bloom filters store the keys themselves in compressed form.",
+              "reality": "No keys are stored—only bits set by hashes. That is why a Bloom filter cannot enumerate its members and why false positives occur."
+            },
+            {
+              "myth": "You can delete a key from a standard Bloom filter by flipping its k bits back to 0.",
+              "reality": "Another inserted key may share one of those bits; clearing it would introduce a false negative for that other key."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "bf-q1",
+          "question": "A Bloom filter returns `false` when queried for key `X`. What can you conclude with certainty?",
+          "options": [
+            "Key X might have been inserted earlier, with ~1% error",
+            "Key X was definitely never inserted into the filter",
+            "The filter is full and needs rehashing",
+            "All k hash functions collided on the same bit"
+          ],
+          "answer": 1,
+          "explanation": "Every inserted key sets all k of its bit positions to 1 and bits are never cleared. Seeing even a single 0 bit guarantees X was never added."
+        },
+        {
+          "type": "quiz",
+          "id": "bf-q2",
+          "question": "Why does an LSM-tree attach a separate Bloom filter to each immutable SSTable instead of one global filter?",
+          "options": [
+            "Because SSTables are immutable once flushed, so per-file filters never need deletions and are discarded cleanly on compaction",
+            "Because a global Bloom filter cannot use more than 2 hash functions",
+            "Because SSTables are stored in RAM rather than on disk",
+            "Because per-file filters eliminate write amplification"
+          ],
+          "answer": 0,
+          "explanation": "Immutable SSTables never delete keys in place—deletes are tombstones in newer files. Each SSTable's Bloom filter is built once at flush time and dropped when compaction replaces the file."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "False positive rate (p)",
+              "definition": "Probability that a key not in the set happens to find all k of its bit positions already set to 1."
+            },
+            {
+              "term": "Read amplification",
+              "definition": "Extra disk or memory reads performed per logical lookup—e.g. checking multiple SSTable levels for one key."
+            },
+            {
+              "term": "Double hashing (Kirsch–Mitzenmacher)",
+              "definition": "Computing k probe positions as (h₁(x) + i·h₂(x)) mod m using only two base hashes with no loss in false-positive bounds."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top-k-frequent-elements",
+      "title": "Top K frequent elements",
+      "summary": "Find the k most frequent numbers in O(n) time using frequency counting and bucket sort.",
+      "estimatedMinutes": 14,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "data-structures",
+        "coding-interviews"
+      ],
+      "learningObjectives": [
+        "Count element frequencies in a single linear pass with a hash map",
+        "Use frequency-indexed buckets to extract top-k items in O(n) time without sorting",
+        "Compare O(n) bucket sort against O(n log k) min-heap approaches"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "Implement `topKFrequent(nums, k)` to return the `k` most frequent integers in `nums`, ordered from highest frequency to lowest frequency.\n\nAll test cases have unique frequencies at the top-k boundary so the ordering is unambiguous.",
+        "constraints": [
+          "1 ≤ nums.length ≤ 10⁵",
+          "-10⁴ ≤ nums[i] ≤ 10⁴",
+          "1 ≤ k ≤ number of unique elements in nums"
+        ],
+        "examples": [
+          {
+            "input": "nums = [1,1,1,2,2,3], k = 2",
+            "output": "[1,2]",
+            "explanation": "1 appears 3 times, 2 appears 2 times, 3 appears 1 time."
+          },
+          {
+            "input": "nums = [1], k = 1",
+            "output": "[1]",
+            "explanation": "Only one element exists."
+          },
+          {
+            "input": "nums = [-1,-1,2,2,2,3], k = 2",
+            "output": "[2,-1]",
+            "explanation": "2 appears 3 times and -1 appears 2 times."
+          }
+        ],
+        "patterns": [
+          "Hash Map",
+          "Bucket Sort",
+          "Heap / Priority Queue"
+        ],
+        "hints": [
+          "First build a frequency map `counts[num]` in O(n) time.",
+          "Any element's frequency is at most `nums.length`—so the frequency range is bounded `[1 .. n]`.",
+          "Create an array `buckets` of length `n + 1` where `buckets[freq]` holds all numbers that appear `freq` times.",
+          "Scan `buckets` from `n` down to `1`, collecting elements until you have `k` of them."
+        ],
+        "functionName": "topKFrequent",
+        "params": [
+          "nums",
+          "k"
+        ],
+        "starterCode": "function topKFrequent(nums, k) {\n  // Your code here\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                1,
+                1,
+                1,
+                2,
+                2,
+                3
+              ],
+              2
+            ],
+            "expected": [
+              1,
+              2
+            ]
+          },
+          {
+            "args": [
+              [
+                1
+              ],
+              1
+            ],
+            "expected": [
+              1
+            ],
+            "label": "single element"
+          },
+          {
+            "args": [
+              [
+                -1,
+                -1,
+                2,
+                2,
+                2,
+                3
+              ],
+              2
+            ],
+            "expected": [
+              2,
+              -1
+            ],
+            "label": "negative values and descending frequency"
+          },
+          {
+            "args": [
+              [
+                7,
+                7,
+                7
+              ],
+              1
+            ],
+            "expected": [
+              7
+            ],
+            "label": "all duplicates"
+          },
+          {
+            "args": [
+              [
+                4,
+                1,
+                -1,
+                2,
+                -1,
+                2,
+                2,
+                3
+              ],
+              2
+            ],
+            "expected": [
+              2,
+              -1
+            ],
+            "label": "mixed frequencies"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Count occurrences of each value in a `Map`. Because no element can appear more than `nums.length` times, allocate `buckets` of size `nums.length + 1` where `buckets[f]` stores all numbers with frequency `f`. Walk `f` from `nums.length` down to `1` and push numbers into `result` until `result.length === k`.",
+        "code": "function topKFrequent(nums, k) {\n  const counts = new Map();\n  for (const n of nums) {\n    counts.set(n, (counts.get(n) || 0) + 1);\n  }\n\n  const buckets = Array.from({ length: nums.length + 1 }, () => []);\n  for (const [num, freq] of counts.entries()) {\n    buckets[freq].push(num);\n  }\n\n  const result = [];\n  for (let f = buckets.length - 1; f >= 1 && result.length < k; f--) {\n    for (const num of buckets[f]) {\n      result.push(num);\n      if (result.length === k) break;\n    }\n  }\n  return result;\n}",
+        "time": "O(n) — one pass to count, one pass over unique keys to bucket, one pass over buckets",
+        "space": "O(n) — frequency map and bucket array",
+        "alternatives": [
+          {
+            "name": "Min-heap of size k",
+            "time": "O(n log k)",
+            "space": "O(n + k)",
+            "note": "Better when `k` is tiny and you process a stream or don't want an array of size `n + 1`."
+          },
+          {
+            "name": "Quickselect on (num, freq) pairs",
+            "time": "O(n) average, O(n²) worst",
+            "space": "O(n)",
+            "note": "Partitions by frequency in place, though bucket sort is simpler and deterministic O(n)."
+          }
+        ],
+        "mistakes": [
+          "Sorting all unique keys by frequency takes O(n log n) instead of exploiting the bounded `[1..n]` frequency range.",
+          "Using an object `{}` instead of `Map` and forgetting `Object.keys` converts integer keys to strings."
+        ]
+      }
+    },
+    {
+      "id": "lsm-storage-engine",
+      "title": "Design a write-optimized LSM-tree storage engine",
+      "summary": "Turn random key-value mutations into sequential WAL and SSTable appends while keeping point reads fast with Bloom filters and compaction.",
+      "estimatedMinutes": 15,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "databases",
+        "data-engineering",
+        "distributed-systems"
+      ],
+      "learningObjectives": [
+        "Explain how a WAL + in-memory MemTable absorbs bursts as sequential I/O",
+        "Bound read amplification using per-SSTable Bloom filters and sparse fence-pointer indexes",
+        "Manage write vs space amplification with leveled compaction and atomic Manifest updates"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a single-node write-optimized key-value storage engine (in the style of RocksDB or Pebble) supporting `Put`, `Delete`, and `Get` at high write throughput with crash durability.",
+        "functional": [
+          "Support `Put(key, value)`, `Delete(key)`, and `Get(key)` point lookups",
+          "Guarantee durability of acknowledged writes across process or power crashes",
+          "Reclaim space from overwritten and deleted keys without blocking foreground writes",
+          "Serve negative point lookups without scanning every SSTable on disk"
+        ],
+        "nonFunctional": [
+          "Sustain 50,000+ writes/sec per node via sequential disk appends",
+          "Point-read p99 latency < 5 ms for hot working sets",
+          "Bounded space amplification (≤ 1.2× live data size in steady state)",
+          "Crash recovery completes in seconds by replaying only the active WAL"
+        ],
+        "capacity": {
+          "writesPerDay": 4320000000,
+          "readWriteRatio": 1,
+          "bytesPerRecord": 256,
+          "retentionYears": 1,
+          "peakFactor": 3,
+          "note": "Assumptions: ~50,000 writes/s avg (~4.32B/day, ~150k/s peak at 3×). At 256 B/record, raw ingest is ~12.8 MB/s (~1.1 TB/day before compaction). MemTable flush threshold = 64 MB; per-SSTable Bloom filters at 10 bits/key (~1% FP) require ~1.25 MB RAM per 1M keys."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Write path: WAL & MemTable",
+            "description": "Every mutation appends sequentially to the WAL for durability and inserts into a sorted in-memory MemTable."
+          },
+          {
+            "id": "scale",
+            "label": "Flush, SSTables & Bloom filters",
+            "description": "Full MemTables freeze and flush as immutable sorted SSTables with per-file Bloom filters and block indexes."
+          },
+          {
+            "id": "resilience",
+            "label": "Compaction & crash recovery",
+            "description": "Background workers merge overlapping SSTables, drop tombstones, and commit level metadata atomically to the Manifest."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "Storage API",
+            "kind": "client",
+            "stage": "core",
+            "x": 4,
+            "y": 50,
+            "responsibility": "Routes `Put`, `Delete` (tombstone), and `Get` calls to the engine.",
+            "details": [
+              "Applies write stalls only if L0 file count exceeds backpressure threshold."
+            ]
+          },
+          {
+            "id": "wal-log",
+            "label": "Write-Ahead Log",
+            "kind": "storage",
+            "stage": "core",
+            "x": 26,
+            "y": 24,
+            "responsibility": "Append-only sequential log on SSD recording every mutation before ack.",
+            "details": [
+              "Group commit batches concurrent `fsync` calls to amortize disk flush latency."
+            ]
+          },
+          {
+            "id": "memtable",
+            "label": "MemTable (SkipList)",
+            "kind": "cache",
+            "stage": "core",
+            "x": 26,
+            "y": 74,
+            "responsibility": "Sorted in-memory buffer serving the newest writes and reads.",
+            "details": [
+              "Freezes into an immutable MemTable at 64 MB while a fresh MemTable takes writes."
+            ]
+          },
+          {
+            "id": "bloom-index",
+            "label": "Bloom & Block Cache",
+            "kind": "cache",
+            "stage": "scale",
+            "x": 50,
+            "y": 18,
+            "responsibility": "Holds per-SSTable Bloom filters and hot index/data blocks in RAM.",
+            "details": [
+              "Rejects ~99% of negative SSTable probes at 10 bits/key before any SSD read."
+            ]
+          },
+          {
+            "id": "sstable-l0",
+            "label": "Immutable SSTables (L0–Ln)",
+            "kind": "storage",
+            "stage": "scale",
+            "x": 50,
+            "y": 62,
+            "responsibility": "Sorted string tables on SSD organized into exponentially larger levels.",
+            "details": [
+              "L0 files have overlapping key ranges; L1+ files are partitioned into disjoint ranges."
+            ]
+          },
+          {
+            "id": "compactor",
+            "label": "Compaction Worker",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 74,
+            "y": 50,
+            "responsibility": "K-way merges overlapping SSTables, keeps newest versions, and drops expired tombstones.",
+            "details": [
+              "Rate-limits background disk I/O so foreground read/write tail latency stays flat."
+            ]
+          },
+          {
+            "id": "manifest",
+            "label": "Manifest & VersionSet",
+            "kind": "database",
+            "stage": "resilience",
+            "x": 94,
+            "y": 50,
+            "responsibility": "Logs atomic file additions/deletions across levels for crash-safe metadata.",
+            "details": [
+              "Old SSTables are unlinked only after the new Manifest record is synced and active readers finish."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "wal-log"
+          },
+          {
+            "from": "client",
+            "to": "memtable"
+          },
+          {
+            "from": "memtable",
+            "to": "sstable-l0"
+          },
+          {
+            "from": "client",
+            "to": "bloom-index"
+          },
+          {
+            "from": "bloom-index",
+            "to": "sstable-l0"
+          },
+          {
+            "from": "sstable-l0",
+            "to": "compactor"
+          },
+          {
+            "from": "compactor",
+            "to": "manifest"
+          }
+        ],
+        "flows": [
+          {
+            "id": "write-path",
+            "label": "Durable sequential write",
+            "steps": [
+              {
+                "from": "client",
+                "to": "wal-log",
+                "label": "1. Append record + group-commit fsync"
+              },
+              {
+                "from": "client",
+                "to": "memtable",
+                "label": "2. Insert sorted key into SkipList"
+              },
+              {
+                "from": "memtable",
+                "to": "sstable-l0",
+                "label": "3. Async flush 64 MB MemTable -> L0 SSTable + Bloom filter"
+              }
+            ]
+          },
+          {
+            "id": "read-path",
+            "label": "Point lookup with Bloom filter",
+            "steps": [
+              {
+                "from": "client",
+                "to": "memtable",
+                "label": "1. Check active + immutable MemTables"
+              },
+              {
+                "from": "client",
+                "to": "bloom-index",
+                "label": "2. Probe SSTable Bloom filters (newest to oldest)"
+              },
+              {
+                "from": "bloom-index",
+                "to": "sstable-l0",
+                "label": "3. Read SSTable block only on Bloom positive"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "compaction-lag",
+            "label": "Sustained write burst outpaces compaction",
+            "affected": [
+              "client",
+              "sstable-l0",
+              "compactor"
+            ],
+            "impact": "L0 piles up dozens of overlapping files, degrading read p99 and risking disk exhaustion.",
+            "mitigation": "Apply gradual write-rate throttling at an L0 soft limit (e.g. 12 files) and stall writes at a hard limit (e.g. 24 files) while dedicating extra compaction threads."
+          },
+          {
+            "id": "mid-compaction-crash",
+            "label": "Process crashes halfway through L1->L2 compaction",
+            "affected": [
+              "compactor",
+              "manifest",
+              "wal-log"
+            ],
+            "impact": "Orphaned partial output SSTables sit on disk.",
+            "mitigation": "Because the Manifest was not updated yet, recovery ignores uncommitted output files, deletes orphans, and replays only the un-flushed WAL."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/kv/{key}",
+            "description": "Appends a `Put` record to the WAL and inserts into the active MemTable."
+          },
+          {
+            "method": "DELETE",
+            "path": "/kv/{key}",
+            "description": "Writes a tombstone marker (never mutates existing SSTables in place)."
+          },
+          {
+            "method": "GET",
+            "path": "/kv/{key}",
+            "description": "Searches MemTable, then L0 files newest-first, then L1..Ln using Bloom filters."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "wal_record",
+            "note": "Sequential binary frame protected by a CRC32 checksum.",
+            "fields": [
+              {
+                "name": "crc32",
+                "type": "uint32",
+                "note": "detects torn writes after crash"
+              },
+              {
+                "name": "seq_num",
+                "type": "uint64",
+                "note": "monotonically increasing sequence number for MVCC"
+              },
+              {
+                "name": "op_type",
+                "type": "uint8",
+                "note": "Put (1) or Tombstone Delete (0)"
+              },
+              {
+                "name": "key",
+                "type": "bytes",
+                "note": "variable-length key"
+              },
+              {
+                "name": "value",
+                "type": "bytes",
+                "note": "empty for tombstones"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "compaction-strategy",
+            "question": "Which compaction policy should the engine use for a mixed read/write OLTP workload?",
+            "options": [
+              {
+                "label": "Leveled compaction (10× size ratio per level, disjoint ranges in L1+)",
+                "verdict": "strong",
+                "feedback": "Keeps space amplification low (~1.1×) and guarantees at most one SSTable per level L1+ holds any given key."
+              },
+              {
+                "label": "Size-tiered compaction (merge similarly sized runs)",
+                "verdict": "workable",
+                "feedback": "Lower write amplification for pure append-heavy logs, but up to 2× temporary space overhead and higher read amplification."
+              },
+              {
+                "label": "Never compact; keep all flushed SSTables forever",
+                "verdict": "weak",
+                "feedback": "Unbounded read amplification and dead tombstones never reclaim disk space."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "L0 file accumulation during sustained write bursts, which forces point reads to probe many overlapping files.",
+          "Compaction disk bandwidth contention competing with foreground read/write tail latency."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Leveled compaction + 10-bit/key Bloom filters over B+Trees",
+            "pro": "Turns random mutations into sequential WAL and SSTable appends with low space overhead (~1.1×)",
+            "con": "Incurs ~10–30× background write amplification as data is merged across levels"
+          },
+          {
+            "choice": "Group-committed WAL fsync over async/buffered WAL writes",
+            "pro": "Guarantees durability across power loss while amortizing fsync cost across concurrent writers",
+            "con": "Adds a few milliseconds of batching delay to individual write acknowledgements"
+          }
+        ],
+        "interviewPoints": [
+          "Explain the RUM conjecture: how LSM-trees trade higher write amplification for fast sequential writes and bounded read/space amplification.",
+          "Describe why immutable SSTables pair naturally with per-file Bloom filters and tombstone deletes.",
+          "Walk through crash recovery using the Manifest and WAL sequence numbers."
+        ]
+      }
+    },
+    {
+      "id": "speculative-decoding",
+      "title": "Speculative decoding: drafting fast tokens without losing exactness",
+      "summary": "Why autoregressive LLM decode is memory-bandwidth-bound, and how verifying a small draft model's tokens in parallel speeds up generation with zero quality loss.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Explain why decoding one token at a time leaves GPU tensor cores underutilized",
+        "Describe the draft-then-verify loop and how parallel verification amortizes weight reads",
+        "Understand why rejection sampling preserves the target model's exact output distribution"
+      ],
+      "sources": [
+        {
+          "title": "Fast Inference from Transformers via Speculative Decoding",
+          "url": "https://arxiv.org/abs/2211.17192",
+          "publisher": "arXiv (Leviathan et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "In Edition 3 we saw that LLM **decode** is **memory-bandwidth-bound**: generating a single token requires streaming the entire model's weights from GPU HBM into SRAM, even though the arithmetic for one token barely touches the GPU's tensor cores. Reading 70 GB of weights for 1 token costs almost the same time as reading 70 GB of weights for 6 tokens at once.\n\n**Speculative decoding** exploits that idle compute budget. Instead of running the large target model `M` sequentially for every token, a tiny, fast **draft model** `D` (or a lightweight draft head like EAGLE/Medusa) autoregressively proposes `γ` candidate tokens `x₁, …, x_γ`. Then the target model `M` evaluates all `γ + 1` positions **in a single parallel forward pass**—just like a mini-prefill."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Exact distribution guarantee",
+          "text": "Speculative decoding is **not** an approximation. Using modified rejection sampling, each draft token `xᵢ` is accepted with probability `min(1, p_M(xᵢ) / p_D(xᵢ))`. If rejected, the remaining token is resampled from the normalized residual `max(0, p_M − p_D)`. Mathematically, the resulting token stream follows `p_M` **identically**."
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "**Best-case speedup:** On predictable text (code boilerplate, JSON, summaries), acceptance rates hit 70–85%, yielding **2×–3×** lower inter-token latency.",
+            "**Worst-case safety:** Even if the first draft token is rejected, the target pass still produces 1 valid token from `p_M`—you never get *fewer* than 1 token per target pass.",
+            "**Batch-size trade-off:** Speculative decoding shines at low-to-medium batch sizes where the GPU is bandwidth-bound; at very high batch sizes, the GPU becomes compute-bound and extra draft/verify FLOPs can hurt."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wal-aries-recovery",
+      "title": "Write-ahead logs and ARIES-style crash recovery",
+      "summary": "How databases allow dirty pages to hit disk early and clean pages to stay in RAM—yet recover to an exact transactional state after a crash.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "databases",
+        "data-engineering",
+        "distributed-systems",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [
+        "Contrast Steal/No-Force buffer management with Naive Force-on-Commit",
+        "Trace the three ARIES recovery phases: Analysis, Redo, and Undo",
+        "Explain why Compensation Log Records (CLRs) make recovery idempotent across repeated crashes"
+      ],
+      "sources": [
+        {
+          "title": "ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging",
+          "url": "https://dl.acm.org/doi/10.1145/128765.128770",
+          "publisher": "ACM TODS (Mohan et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Forcing every modified data page to random disk locations on `COMMIT` (**Force**) kills throughput, while pinning uncommitted pages in RAM forever (**No-Steal**) limits transactions to memory size. Production databases use **Steal / No-Force**: dirty pages from uncommitted transactions *can* be evicted to disk, and committed pages *don't* have to be flushed immediately—as long as the **Write-Ahead Log (WAL)** hits disk first.\n\nWhen power fails, **ARIES** (Algorithms for Recovery and Isolation Exploiting Semantics) restores exact ACID state in three passes over the WAL using monotonic **Log Sequence Numbers (LSNs)**:"
+        },
+        {
+          "type": "list",
+          "style": "number",
+          "items": [
+            "**Analysis:** Scan forward from the last checkpoint to rebuild the **Dirty Page Table** (which pages might be behind the log) and the **Transaction Table** (which transactions were still active/uncommitted at crash time).",
+            "**Redo (repeating history):** Scan forward from the earliest dirty-page `recLSN` and replay *all* logged updates whose `pageLSN < logLSN`—even for aborted transactions—bringing the database to its exact pre-crash state.",
+            "**Undo:** Walk backward through the active uncommitted transactions' log chains, reversing their changes and writing **Compensation Log Records (CLRs)** so that if the system crashes *again* during recovery, already-undone steps are never undone twice."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cryptanalysis-and-pqc-urgency",
+      "title": "Why classical curves face new pressure while lattice PQC holds",
+      "summary": "Recent AI-assisted cryptanalysis discussions triggered renewed urgency around ECC migration—while NIST post-quantum lattice standards remain intact.",
+      "estimatedMinutes": 4,
+      "difficulty": "intermediate",
+      "tags": [
+        "security",
+        "networking",
+        "ai-engineering",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [
+        "Separate classical elliptic-curve (ECC) risk from post-quantum lattice (ML-KEM/ML-DSA) hardness",
+        "Understand why hybrid key exchange (X25519 + ML-KEM) hedges against both classical and quantum breaks"
+      ],
+      "sources": [
+        {
+          "title": "Joint statement from Anthropic and OpenAI on recent advances in cryptography",
+          "url": "https://anthropic.com/news/joint-statement-cryptography",
+          "publisher": "Hacker News (300+ points)",
+          "publishedAt": "2026-12-05"
+        },
+        {
+          "title": "Post-quantum cryptography is still safe",
+          "url": "https://blog.cloudflare.com/pq-is-still-safe",
+          "publisher": "Cloudflare Blog",
+          "publishedAt": "2026-12-01"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Following up on Edition 4's post-quantum TLS brief, this week saw intense discussion across the security community: OpenAI and Anthropic issued a joint statement noting that researchers testing unreleased models uncovered mathematical weaknesses in some classical internet cryptography—while emphasizing that **NIST's post-quantum standards are unaffected**.\n\nSeparately, Cloudflare published an engineering breakdown explaining why the lattice problems underpinning **ML-KEM** and **ML-DSA** remain safe against current classical and quantum estimates. The practical takeaway for infrastructure teams hasn't changed, only accelerated: deploy **hybrid key exchange** (such as `X25519MLKEM768` in TLS 1.3) and audit long-lived SSH/PGP keys now so neither a classical curve weakness nor future quantum decryption can expose today's traffic."
+        }
+      ]
+    },
+    {
+      "id": "radar-cloudflare-pqc-safe",
+      "title": "Post-quantum cryptography is still safe",
+      "summary": "Cloudflare breaks down recent lattice-cryptanalysis claims and explains why NIST post-quantum standards remain secure for internet traffic.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "security",
+        "networking",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Post-quantum cryptography is still safe",
+          "url": "https://blog.cloudflare.com/pq-is-still-safe",
+          "publisher": "Cloudflare Blog",
+          "publishedAt": "2026-12-01"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Amid headlines about AI-assisted cryptanalysis, separating attacks on classical curves from the lattice assumptions behind ML-KEM prevents panic and keeps PQC rollouts on track.",
+      "takeaways": [
+        "Clarifies the astronomical runtime and quantum-hardware assumptions behind recent lattice research.",
+        "Confirms that hybrid TLS 1.3 key exchange remains the right production default.",
+        "Reinforces migrating away from pure classical P-256/RSA key exchange without delay."
+      ],
+      "relatedConcepts": [
+        "ML-KEM",
+        "Lattice cryptography",
+        "Hybrid TLS"
+      ]
+    },
+    {
+      "id": "radar-datasette-agent",
+      "title": "Datasette Agent: AI assistant for analyzing data in SQLite",
+      "summary": "Simon Willison demonstrates Datasette Agent, an AI assistant integrated with Datasette and Datasette Charts for interactive SQLite exploration.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-agents",
+        "ai-engineering",
+        "llm-systems",
+        "sql"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Datasette Agent - an AI assistant for analyzing data in SQLite (Datasette Advent Day 4)",
+          "url": "https://simonwillison.net/2026/Dec/5/datasette-agent",
+          "publisher": "Simon Willison",
+          "publishedAt": "2026-12-05"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Embedding tool-calling agents directly alongside local SQLite tables and chart renderers turns ad-hoc data investigation into a tight inspect-query-visualize loop.",
+      "takeaways": [
+        "Runs SQL queries against SQLite and pairs results with Datasette Charts.",
+        "Can annotate visual anomalies (such as data gaps) directly on generated charts.",
+        "Illustrates scoped, domain-specific agent tools over generic chat interfaces."
+      ],
+      "relatedConcepts": [
+        "SQLite",
+        "AI agents",
+        "Data exploration"
+      ]
+    },
+    {
+      "id": "radar-pgbadger-134",
+      "title": "pgBadger v13.4 released for PostgreSQL log analysis",
+      "summary": "Maintenance release of the fast PostgreSQL log analyzer adds time-series reporting of connections per host alongside bug fixes.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "databases",
+        "sql",
+        "data-engineering"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "pgbadger v13.4 has been released",
+          "url": "https://postgresql.org/about/news/pgbadger-v134-has-been-released-3463",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-05"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "When query latency or connection storms hit a production Postgres cluster, fast offline log parsing quickly isolates noisy hosts and slow query patterns.",
+      "takeaways": [
+        "Adds time-series graphs of connections broken down by client host.",
+        "Helps pinpoint connection-pool misconfigurations and bursty microservices.",
+        "Zero-overhead offline analysis from standard PostgreSQL log files."
+      ],
+      "relatedConcepts": [
+        "PostgreSQL",
+        "Query profiling",
+        "Connection pooling"
+      ]
+    },
+    {
+      "id": "radar-meta-aegis-ai",
+      "title": "Meta uses AI to expand cryptanalysis of AEGIS-128L",
+      "summary": "Engineering at Meta reports using AI-guided search to push cryptanalysis further into the AEGIS-128L authenticated cipher with less data.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "security",
+        "ai-engineering",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Using AI to Expand the Cryptanalytic Frontiers of AEGIS-128L",
+          "url": "https://engineering.fb.com/2026/12/02/security/using-ai-to-expand-the-cryptanalytic-frontiers-of-aegis-128l",
+          "publisher": "Engineering at Meta",
+          "publishedAt": "2026-12-02"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Applying AI search to cipher safety margins lets security engineers stress-test symmetric primitives systematically before deployment at fleet scale.",
+      "takeaways": [
+        "Extended cryptanalytic reach on AEGIS-128L compared to prior published bounds.",
+        "Required a smaller fraction of data than earlier manual techniques.",
+        "Shows AI emerging as a defensive auditing tool for cryptographic safety margins."
+      ],
+      "relatedConcepts": [
+        "AEGIS-128L",
+        "Cryptanalysis",
+        "Safety margins"
+      ]
+    },
+    {
+      "id": "game-binary",
+      "title": "Binary Sprint",
+      "summary": "Convert between binary, hex, and decimal powers of two under time pressure.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "mathematics",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "binary-sprint",
+      "rounds": 8
+    },
+    {
+      "id": "game-memory",
+      "title": "Memory Grid",
+      "summary": "Recall highlighted cells in an expanding spatial grid.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "memory",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "memory-grid",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Disaggregated prefill/decode serving and KV-cache transfer",
+      "track": "llm-inference"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Columnar storage (Parquet/Arrow) and predicate pushdown in OLAP engines",
+      "track": "olap"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Raft consensus: leader election, log replication, and split-brain safety",
+      "track": "distributed-systems"
+    }
+  ]
+}

@@ -2,6 +2,295 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-06",
+      "editionNumber": 5,
+      "headline": "Skip the miss, verify the draft",
+      "theme": "Probabilistic shortcuts, speculative verification & durable logs: doing less work without sacrificing exactness",
+      "tracks": [
+        "data-engineering",
+        "databases",
+        "system-design",
+        "dsa",
+        "llm-inference",
+        "security",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/06/edition.json",
+      "sections": [
+        {
+          "id": "bloom-filters",
+          "type": "concept",
+          "title": "Bloom filters: probabilistic membership in O(k) bits",
+          "tags": [
+            "data-structures",
+            "algorithms",
+            "databases",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "top-k-frequent-elements",
+          "type": "dsa",
+          "title": "Top K frequent elements",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "lsm-storage-engine",
+          "type": "system-design",
+          "title": "Design a write-optimized LSM-tree storage engine",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "databases",
+            "data-engineering",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "speculative-decoding",
+          "type": "brief",
+          "title": "Speculative decoding: drafting fast tokens without losing exactness",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "wal-aries-recovery",
+          "type": "brief",
+          "title": "Write-ahead logs and ARIES-style crash recovery",
+          "tags": [
+            "databases",
+            "data-engineering",
+            "distributed-systems",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "cryptanalysis-and-pqc-urgency",
+          "type": "brief",
+          "title": "Why classical curves face new pressure while lattice PQC holds",
+          "tags": [
+            "security",
+            "networking",
+            "ai-engineering",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "radar-cloudflare-pqc-safe",
+          "type": "tech-radar",
+          "title": "Post-quantum cryptography is still safe",
+          "tags": [
+            "security",
+            "networking",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-datasette-agent",
+          "type": "tech-radar",
+          "title": "Datasette Agent: AI assistant for analyzing data in SQLite",
+          "tags": [
+            "ai-agents",
+            "ai-engineering",
+            "llm-systems",
+            "sql"
+          ]
+        },
+        {
+          "id": "radar-pgbadger-134",
+          "type": "tech-radar",
+          "title": "pgBadger v13.4 released for PostgreSQL log analysis",
+          "tags": [
+            "databases",
+            "sql",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "radar-meta-aegis-ai",
+          "type": "tech-radar",
+          "title": "Meta uses AI to expand cryptanalysis of AEGIS-128L",
+          "tags": [
+            "security",
+            "ai-engineering",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "cs-fundamentals"
+          ],
+          "gameId": "binary-sprint"
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "editionNumber": 4,
+      "headline": "Routing without a ring, batching without stalls",
+      "theme": "Stateless routing, continuous pipelines & zero-stall serving: keeping state consistent without bottlenecks",
+      "tracks": [
+        "distributed-systems",
+        "system-design",
+        "dsa",
+        "llm-inference",
+        "data-engineering",
+        "security",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/05/edition.json",
+      "sections": [
+        {
+          "id": "rendezvous-hashing",
+          "type": "concept",
+          "title": "Rendezvous hashing: consistent routing without a ring",
+          "tags": [
+            "distributed-systems",
+            "system-design",
+            "algorithms",
+            "backend"
+          ]
+        },
+        {
+          "id": "sliding-window-maximum",
+          "type": "dsa",
+          "title": "Sliding window maximum",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "cdc-outbox-pipeline",
+          "type": "system-design",
+          "title": "Design a CDC & transactional outbox pipeline",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "data-engineering",
+            "data-pipelines",
+            "event-streaming",
+            "databases",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "continuous-batching-paged-attention",
+          "type": "brief",
+          "title": "Continuous batching and PagedAttention in LLM serving",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "post-quantum-key-exchange",
+          "type": "brief",
+          "title": "Post-quantum key exchange: how hybrid ML-KEM protects TLS",
+          "tags": [
+            "security",
+            "networking",
+            "cloud",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "radar-meta-long-memory",
+          "type": "tech-radar",
+          "title": "Meta Long Memory Search Modeling for ads recommendations",
+          "tags": [
+            "ai-engineering",
+            "vector-search",
+            "machine-learning",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-pg-kpart",
+          "type": "tech-radar",
+          "title": "pg_kpart 2.0: Guarding PostgreSQL against unpruned partition scans",
+          "tags": [
+            "databases",
+            "sql",
+            "data-engineering",
+            "data-warehousing"
+          ]
+        },
+        {
+          "id": "radar-xpool-kv",
+          "type": "tech-radar",
+          "title": "XPool: Zero-redundancy multi-tier KV pool for sparse-attention LLMs",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "gpu-computing",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-cloudflare-pqc",
+          "type": "tech-radar",
+          "title": "Project Quantum Leap: Cloudflare's 2027 post-quantum roadmap",
+          "tags": [
+            "security",
+            "networking",
+            "cloud"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-03",
       "editionNumber": 3,
       "headline": "When waiting beats computing",
