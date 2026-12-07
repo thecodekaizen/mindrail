@@ -140,8 +140,21 @@ export function TodayPage() {
 
       <div className="edition-layout" style={{ marginTop: 26 }}>
         <div style={{ minWidth: 0 }}>
+          {r.practice.length > 0 && (
+            <>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h2 className="section-title">Interview reps</h2>
+              </div>
+              <div className="grid-3">
+                {r.practice.map((s) => (
+                  <StoryCard key={s.id} date={e.date} section={s} cta="Start" />
+                ))}
+              </div>
+            </>
+          )}
+
           {r.concept && (
-            <article className="card" aria-labelledby="feature-title">
+            <article className="card" aria-labelledby="feature-title" style={r.practice.length > 0 ? { marginTop: 28 } : undefined}>
               <div className="feature">
                 <div>
                   <div className="spread">
@@ -208,19 +221,6 @@ export function TodayPage() {
               </article>
             )}
           </div>
-
-          {r.practice.length > 0 && (
-            <>
-              <div className="section-head">
-                <h2 className="section-title">Interview reps</h2>
-              </div>
-              <div className="grid-3">
-                {r.practice.map((s) => (
-                  <StoryCard key={s.id} date={e.date} section={s} cta="Start" />
-                ))}
-              </div>
-            </>
-          )}
 
           {r.briefs.length > 0 && (
             <>

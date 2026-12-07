@@ -40,10 +40,9 @@ self.addEventListener('activate', (event) => {
 async function networkFirst(request, cacheName, timeoutMs) {
   const cache = await caches.open(cacheName);
   try {
-    const response = await Promise.race([
-      fetch(request),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
-    ]);
+    const response = await (timeoutMs
+      ? Promise.race([fetch(request), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs))])
+      : fetch(request));
     if (response.ok) cache.put(request, response.clone());
     return response;
   } catch {
@@ -74,9 +73,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(request, SHELL, 3000).catch(() => caches.match('/index.html')));
     return;
   }
-  // Editions: fresh when online, last good copy when not.
+  // Editions: fresh when online, last good copy only when the network fails. No timeout here:
+  // a slow network must not pass yesterday's latest.json off as fresh. The app has its own
+  // timeout and falls back to its device copy with an "offline copy" banner.
   if (url.pathname.startsWith('/content/')) {
-    event.respondWith(networkFirst(request, CONTENT, 5000));
+    event.respondWith(networkFirst(request, CONTENT));
     return;
   }
   // Hashed build assets and fonts never change: cache first.
