@@ -71,6 +71,8 @@ export async function loadLatest(kv: KV | null): Promise<Loaded> {
     return { edition, source: 'network' };
   } catch (e) {
     const problem = e instanceof Error ? e.message : String(e);
+    // An edition this code can't parse usually means a newer app is deployed: fetch it now.
+    if (problem.includes('failed validation')) navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
     const cached = await fromDevice(kv);
     if (cached) return { edition: cached, source: 'device', problem };
     throw new EditionError(problem);

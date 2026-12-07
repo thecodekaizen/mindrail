@@ -16,6 +16,7 @@ interface EditionsValue {
 }
 
 const Ctx = createContext<EditionsValue | null>(null);
+const RESUME_REFRESH_MS = 10 * 60 * 1000;
 
 export function EditionsProvider({ children }: { children: ReactNode }) {
   const { kv, status } = useStore();
@@ -58,6 +59,19 @@ export function EditionsProvider({ children }: { children: ReactNode }) {
     memo.current.clear();
     setNonce((n) => n + 1);
   }, []);
+
+  // A backgrounded app otherwise keeps the edition it loaded at launch: refetch on resume.
+  const loadedAt = useRef(Date.now());
+  useEffect(() => {
+    loadedAt.current = Date.now();
+  }, [nonce]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - loadedAt.current > RESUME_REFRESH_MS) reload();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [reload]);
 
   return <Ctx.Provider value={{ latest, index, reload, fetchEdition }}>{children}</Ctx.Provider>;
 }
