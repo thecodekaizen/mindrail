@@ -1,0 +1,1495 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 7,
+  "date": "2026-12-08",
+  "publishedAt": "2026-12-08T00:08:00+05:30",
+  "headline": "Agree on the log, fuse the search",
+  "dek": "How Raft prevents split-brain with term-ordered quorums, how hybrid BM25 and HNSW retrieval pairs exact tokens with semantic recall, and how binary search on the answer bounds batch capacity.",
+  "theme": "Consensus, routing & provenance: keeping distributed logs, search indexes, and AI fleets aligned",
+  "editorNote": "Edition 6's Up Next planned Raft consensus and hybrid vector + lexical search. Today's edition delivers both, paired with today's reports on shared vectorized execution (Velox), silent rank remapping in distributed LLM training, and per-turn model routing.",
+  "tracks": [
+    "distributed-systems",
+    "data-engineering",
+    "vector-search",
+    "ai-engineering",
+    "dsa",
+    "security",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "raft-consensus",
+      "title": "Raft consensus: leader election, log replication, and split-brain safety",
+      "summary": "How Raft splits replicated state machine consensus into leader elections, quorum log replication, and term-based safety checks so a partitioned cluster never accepts conflicting writes.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "distributed-systems",
+        "system-design",
+        "databases",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [
+        "Explain why majority quorums prevent two leaders from committing conflicting writes in the same term",
+        "Trace RequestVote and AppendEntries rules that ensure an elected leader already holds every committed entry",
+        "Identify why a 4-node Raft cluster tolerates the same single-node failure as a 3-node cluster"
+      ],
+      "sources": [
+        {
+          "title": "In Search of an Understandable Consensus Algorithm (Raft)",
+          "url": "https://raft.github.io/raft.pdf",
+          "publisher": "USENIX ATC (Ongaro & Ousterhout)",
+          "publishedAt": null
+        }
+      ],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When a primary database node stops answering heartbeats, a naive failover script promotes a standby. If the old primary wasn't dead—only isolated behind a network partition—two nodes now accept client writes for the same keyspace. Reconciling those diverged histories (**split-brain**) means dropping acknowledged transactions.\n\n**Raft** prevents split-brain by requiring every leadership change and every committed log entry to cross a **strict majority quorum**: `⌊N / 2⌋ + 1` nodes out of `N`. Because any two majorities of an `N`-node cluster overlap in at least one node, a newly elected leader is guaranteed to intersect with whatever majority committed the previous entry."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Terms are logical clocks, not wall clocks",
+          "text": "Raft divides time into monotonically increasing numbered **terms**. Each term has at most one leader—never two—because each node casts at most one `RequestVote` ballot per term. If a stale leader hears an RPC carrying a higher `term`, it immediately steps down to follower without waiting for a timeout."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Leader election followed by quorum log replication in a 3-node Raft cluster.",
+            "actors": [
+              "Node 1 (Candidate/Leader)",
+              "Node 2 (Follower)",
+              "Node 3 (Follower)"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "RequestVote(term=4, lastLog=(3, 10))",
+                "note": "Election timer expires on Node 1; it increments term to 4, votes for itself, and requests votes."
+              },
+              {
+                "from": 1,
+                "to": 0,
+                "label": "VoteGranted(term=4)",
+                "note": "Node 2 verifies Node 1's log is at least as up-to-date as its own and grants its sole term-4 vote (quorum = 2/3)."
+              },
+              {
+                "from": 0,
+                "to": 1,
+                "label": "AppendEntries(term=4, idx=11, cmd='set x=9')",
+                "note": "Now leader, Node 1 appends cmd at index 11 and replicates it in parallel to followers."
+              },
+              {
+                "from": 0,
+                "to": 2,
+                "label": "AppendEntries(term=4, idx=11, cmd='set x=9')",
+                "note": "Node 3 receives the same entry; each follower checks prevLogIndex and prevLogTerm before appending."
+              },
+              {
+                "from": 1,
+                "to": 0,
+                "label": "Success(idx=11) -> commitIndex=11",
+                "note": "Once a majority (N1 + N2) persists index 11 in term 4, N1 commits it, replies to the client, and sends commitIndex=11 on the next heartbeat."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Why log freshness guards the vote"
+        },
+        {
+          "type": "prose",
+          "text": "Majority voting alone is not enough if a follower whose log missed the last committed write wins the next election. Raft closes that gap with the **election restriction**: a voter rejects `RequestVote` unless the candidate's log is at least as up-to-date as the voter's own—comparing `lastLogTerm` first, then `lastLogIndex` on ties.\n\nThere is also a subtle rule for older entries (Raft's *Figure 8* case): a leader never marks an entry from a *previous* term as committed purely by counting replicas. Instead, it commits an entry written in its **current term** on a majority, which safely locks in all preceding entries by the Log Matching Property."
+        },
+        {
+          "type": "comparison",
+          "caption": "Coordination trade-offs across replication models",
+          "columns": [
+            "Model",
+            "Write path",
+            "Fault tolerance",
+            "Primary risk"
+          ],
+          "rows": [
+            [
+              "Raft consensus (3 or 5 nodes)",
+              "Leader waits for majority fsync before ack",
+              "Survives ⌊(N - 1) / 2⌋ crash/partition failures",
+              "Cross-AZ round-trip per write; stale reads if leader skips ReadIndex"
+            ],
+            [
+              "Async primary-replica",
+              "Primary acks locally, ships WAL asynchronously",
+              "Manual or external failover required",
+              "Split-brain or silent data loss on unshipped tail transactions"
+            ],
+            [
+              "Two-Phase Commit (2PC)",
+              "Coordinator locks and polls all shards",
+              "Blocks if coordinator crashes during commit phase",
+              "Not fault-tolerant on its own; often paired with Raft per shard"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "interface VoteRequest {\n  term: number;\n  candidateId: string;\n  lastLogTerm: number;\n  lastLogIndex: number;\n}\n\nexport function shouldGrantVote(\n  currentTerm: number,\n  votedFor: string | null,\n  myLastTerm: number,\n  myLastIndex: number,\n  req: VoteRequest,\n): boolean {\n  if (req.term < currentTerm) return false;\n  const alreadyVotedOther = req.term === currentTerm && votedFor !== null && votedFor !== req.candidateId;\n  if (alreadyVotedOther) return false;\n\n  const logUpToDate =\n    req.lastLogTerm > myLastTerm ||\n    (req.lastLogTerm === myLastTerm && req.lastLogIndex >= myLastIndex);\n  return logUpToDate;\n}",
+          "caption": "Raft's RequestVote guard: never vote twice in the same term, and reject candidates with staler logs."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Adding a 4th node to a 3-node Raft cluster improves fault tolerance.",
+              "reality": "A 3-node cluster needs quorum 2 (tolerates 1 failure). A 4-node cluster needs quorum 3—so it still tolerates only 1 failure, while increasing write fan-out and creating 2-vs-2 split vote ties. Always scale consensus groups in odd numbers (3, 5, 7)."
+            },
+            {
+              "myth": "Serving reads directly from the Raft leader is automatically linearizable.",
+              "reality": "If the leader is partitioned away and another node wins a new term, the isolated old leader doesn't know it was deposed yet. Linearizable reads require either a heartbeat round-trip (`ReadIndex`) to confirm a current majority or a bounded leader lease backed by bounded clock drift."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "raft-q1",
+          "question": "A cluster runs Raft with 4 nodes (`N = 4`). How many nodes can fail simultaneously while still electing a leader and committing writes?",
+          "options": [
+            "2 nodes, because half the cluster remains online",
+            "1 node, because a strict majority of 4 is 3 nodes",
+            "3 nodes, as long as the leader stays alive",
+            "0 nodes; even-sized clusters cannot run Raft"
+          ],
+          "answer": 1,
+          "explanation": "Quorum is `⌊4 / 2⌋ + 1 = 3`. If 2 nodes fail, only 2 remain—short of a majority—so writes and elections stall. That is why consensus clusters use odd counts like 3 or 5."
+        },
+        {
+          "type": "quiz",
+          "id": "raft-q2",
+          "question": "Node A starts an election with `term = 6`, `lastLogTerm = 4`, `lastLogIndex = 12`. Node B is in `term = 5` and has its last entry at `(term = 5, index = 9)`. How does Node B respond?",
+          "options": [
+            "Grants the vote because Node A has a higher index (12 > 9) and higher request term (6)",
+            "Updates its term to 6, steps down if needed, and rejects the vote because `(5, 9)` is newer than `(4, 12)`",
+            "Ignores the message until its own election timer fires",
+            "Grants the vote and asks Node A to truncate index 10..12"
+          ],
+          "answer": 1,
+          "explanation": "Node B bumps `currentTerm` to 6 when it sees a higher RPC term, but compares `lastLogTerm` before `lastLogIndex`. Since Node B's last log term (`5`) exceeds Node A's (`4`), Node B's log is more up-to-date and it withholds its vote."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Term",
+              "definition": "A monotonically increasing logical epoch in Raft; at most one leader can be elected per term."
+            },
+            {
+              "term": "Quorum",
+              "definition": "A strict majority (`⌊N / 2⌋ + 1`) required for elections and commits, guaranteeing every two quorums share at least one node."
+            },
+            {
+              "term": "Commit index",
+              "definition": "The highest log index known to be replicated on a majority in the leader's term and safe to apply to the local state machine."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "min-batch-capacity",
+      "title": "Minimum batch capacity for ordered jobs",
+      "summary": "Binary search the smallest per-batch capacity needed to drain an ordered list of job weights within a fixed number of contiguous windows.",
+      "estimatedMinutes": 12,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "coding-interviews",
+        "data-engineering"
+      ],
+      "learningObjectives": [
+        "Spot the 'least capacity such that feasibility holds' signal for binary search on the answer",
+        "Bound the search space tightly between `max(sizes)` and `sum(sizes)`",
+        "Write a linear-time greedy feasibility check without off-by-one batch counts"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "A streaming worker processes queued jobs in strict arrival order. You are given an array `sizes` of positive integers where `sizes[i]` is the byte weight of the `i`-th job, and an integer `maxBatches`.\n\nEach batch processes a **contiguous** slice of jobs whose total weight does not exceed `capacity`, and every job must be processed without reordering.\n\nImplement `minBatchCapacity(sizes, maxBatches)` to return the **minimum integer `capacity`** that allows all jobs to finish in at most `maxBatches` batches.",
+        "constraints": [
+          "1 ≤ sizes.length ≤ 5 × 10⁴",
+          "1 ≤ sizes[i] ≤ 10⁴",
+          "1 ≤ maxBatches ≤ sizes.length"
+        ],
+        "examples": [
+          {
+            "input": "sizes = [3, 2, 2, 4, 1, 4], maxBatches = 3",
+            "output": "6",
+            "explanation": "With capacity 6: [3, 2] (5), [2, 4] (6), [1, 4] (5) finishes in 3 batches. Capacity 5 requires 4 batches."
+          },
+          {
+            "input": "sizes = [7, 2, 5, 10, 8], maxBatches = 2",
+            "output": "18",
+            "explanation": "Split into [7, 2, 5] (14) and [10, 8] (18). No split achieves ≤ 17 in 2 batches."
+          },
+          {
+            "input": "sizes = [5, 5, 5], maxBatches = 3",
+            "output": "5",
+            "explanation": "Each job runs in its own batch of size 5."
+          }
+        ],
+        "patterns": [
+          "Binary search on the answer",
+          "Binary search",
+          "Greedy"
+        ],
+        "hints": [
+          "If capacity `C` works, every larger capacity `C + 1` also works—feasibility is monotonic.",
+          "The answer cannot be smaller than `Math.max(...sizes)` (every job must fit alone) or larger than the total sum of `sizes`.",
+          "For a candidate `mid`, pack jobs greedily from left to right; start a new batch whenever adding `sizes[i]` would exceed `mid`."
+        ],
+        "functionName": "minBatchCapacity",
+        "params": [
+          "sizes",
+          "maxBatches"
+        ],
+        "starterCode": "function minBatchCapacity(sizes, maxBatches) {\n  // Your code here\n  return 0;\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                3,
+                2,
+                2,
+                4,
+                1,
+                4
+              ],
+              3
+            ],
+            "expected": 6,
+            "label": "balanced three-batch split"
+          },
+          {
+            "args": [
+              [
+                7,
+                2,
+                5,
+                10,
+                8
+              ],
+              2
+            ],
+            "expected": 18,
+            "label": "two-batch partition"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              1
+            ],
+            "expected": 15,
+            "label": "single batch requires total sum"
+          },
+          {
+            "args": [
+              [
+                5,
+                5,
+                5
+              ],
+              3
+            ],
+            "expected": 5,
+            "label": "one job per batch"
+          },
+          {
+            "args": [
+              [
+                10
+              ],
+              1
+            ],
+            "expected": 10,
+            "label": "single job"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Because `sizes[i]` must stay contiguous and positive, the minimum number of batches needed for a given capacity `cap` decreases monotonically as `cap` grows. Binary search `cap` on `[max(sizes), sum(sizes)]`: for each midpoint `mid`, greedily pack as many consecutive jobs as fit under `mid` and check whether the resulting batch count is `<= maxBatches`.",
+        "code": "function minBatchCapacity(sizes, maxBatches) {\n  let lo = 0;\n  let hi = 0;\n  for (const s of sizes) {\n    if (s > lo) lo = s;\n    hi += s;\n  }\n\n  const canFit = (cap) => {\n    let batches = 1;\n    let cur = 0;\n    for (const s of sizes) {\n      if (cur + s > cap) {\n        batches += 1;\n        cur = s;\n        if (batches > maxBatches) return false;\n      } else {\n        cur += s;\n      }\n    }\n    return true;\n  };\n\n  while (lo < hi) {\n    const mid = lo + Math.floor((hi - lo) / 2);\n    if (canFit(mid)) {\n      hi = mid;\n    } else {\n      lo = mid + 1;\n    }\n  }\n  return lo;\n}",
+        "time": "O(n log(sum(sizes))) — each binary search step runs one O(n) greedy scan",
+        "space": "O(1) extra memory",
+        "alternatives": [
+          {
+            "name": "Dynamic programming over (batches, index)",
+            "time": "O(n^2 × maxBatches)",
+            "space": "O(n × maxBatches)",
+            "note": "Far too slow for `n = 5 × 10^4`, whereas binary search on the answer finishes in under 30 linear scans."
+          }
+        ],
+        "mistakes": [
+          "Starting the binary search lower bound at `0` or `1` instead of `max(sizes)`, which lets `canFit` falsely accept or loop past jobs bigger than `mid`.",
+          "Initializing `batches = 0` inside `canFit` instead of `1`, undercounting by one when the final non-empty batch finishes.",
+          "Sorting `sizes` first, which violates the requirement that jobs must execute in arrival order."
+        ]
+      }
+    },
+    {
+      "id": "hybrid-vector-lexical-search",
+      "title": "Design a hybrid vector + BM25 search engine for enterprise RAG",
+      "summary": "Combine inverted-index BM25 scoring with quantized HNSW dense retrieval, Reciprocal Rank Fusion, and permission-aware pre-filtering under strict latency budgets.",
+      "estimatedMinutes": 14,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "vector-search",
+        "rag",
+        "ai-platform",
+        "distributed-systems"
+      ],
+      "learningObjectives": [
+        "Explain why pure dense search misses exact error codes and SKUs while pure BM25 misses paraphrases",
+        "Apply Reciprocal Rank Fusion (RRF) and cross-encoder reranking without fragile score calibration",
+        "Handle tenant ACL filtering without breaking HNSW graph connectivity or leaking unauthorized chunks"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a multi-tenant hybrid retrieval service backing enterprise RAG assistants over 50 million mutating document chunks, supporting strict document-level ACLs, exact token matching (error codes, ticket IDs), and semantic search within a 150 ms retrieval p95 SLO.",
+        "functional": [
+          "Index document chunks asynchronously on create/update/delete with < 60 s freshness lag",
+          "Execute parallel BM25 lexical search and HNSW dense vector search per query",
+          "Enforce document/group ACL filters so unauthorized chunks are never returned or leaked via counts",
+          "Merge lexical and vector candidate lists via Reciprocal Rank Fusion (RRF), then optionally rerank top-50"
+        ],
+        "nonFunctional": [
+          "Retrieval p95 ≤ 150 ms (excluding downstream LLM generation); 99.9% availability",
+          "Zero permission leaks even during ACL updates or shard rebalances",
+          "Bounded RAM footprint via scalar/product quantization with disk-backed full-precision vectors for rescoring"
+        ],
+        "capacity": {
+          "writesPerDay": 2000000,
+          "readWriteRatio": 10,
+          "bytesPerRecord": 4096,
+          "retentionYears": 3,
+          "peakFactor": 4,
+          "note": "Assumptions: 50M active chunks across tenants; ~2M chunk upserts/deletes per day (~23 writes/s avg, ~92/s peak) and 20M queries/day (~230 QPS avg, ~920 QPS at 4× morning peak). Raw FP32 1024-d embeddings = 4 KB/vector (~200 GB for 50M vectors), plus ~1.5× HNSW graph edges (~300 GB) and inverted index + metadata (~100 GB). Int8 scalar quantization cuts resident vector RAM 4× (~50 GB) while keeping FP16/FP32 vectors on NVMe for top-k rescoring."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Query gateway & embedding/ACL resolution",
+            "description": "Resolves caller security groups, tokenizes the query, and fetches the query embedding before fanning out."
+          },
+          {
+            "id": "scale",
+            "label": "Parallel lexical + HNSW search & RRF fusion",
+            "description": "Sharded search nodes evaluate ACL-filtered BM25 and quantized HNSW in parallel, then fuse and rerank top candidates."
+          },
+          {
+            "id": "resilience",
+            "label": "Async ingestion pipeline & tombstones",
+            "description": "Change events flow through a queue into chunker/embedder workers so mutating documents update atomically via versioned tombstones."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "RAG Orchestrator",
+            "kind": "client",
+            "stage": "core",
+            "x": 6,
+            "y": 50,
+            "responsibility": "Sends user query, caller identity token, and top-k budget; receives grounded chunks.",
+            "details": [
+              "Passes `topK=10` and optional metadata filters (source, date)."
+            ]
+          },
+          {
+            "id": "gateway",
+            "label": "Search Gateway & ACL",
+            "kind": "edge",
+            "stage": "core",
+            "x": 28,
+            "y": 50,
+            "responsibility": "Expands user group memberships, embeds query text, and runs RRF + optional reranker over shard results.",
+            "details": [
+              "Caches hot query embeddings and caller group sets for 30 s."
+            ]
+          },
+          {
+            "id": "lexical-shards",
+            "label": "BM25 Inverted Shards",
+            "kind": "database",
+            "stage": "scale",
+            "x": 52,
+            "y": 22,
+            "responsibility": "Scores exact identifiers, SKUs, and keywords with BM25 inside ACL-filtered posting lists.",
+            "details": [
+              "Sub-15 ms latency using block-max WAND pruning on roaring ACL bitmaps."
+            ]
+          },
+          {
+            "id": "vector-shards",
+            "label": "HNSW Vector Shards",
+            "kind": "cache",
+            "stage": "scale",
+            "x": 52,
+            "y": 78,
+            "responsibility": "Traverses in-memory quantized HNSW graphs with inline ACL bitset checks, then rescores top-100 from NVMe.",
+            "details": [
+              "Over-fetches (`efSearch`) dynamically when an ACL filter is highly selective."
+            ]
+          },
+          {
+            "id": "ingest-queue",
+            "label": "Doc Change Stream",
+            "kind": "queue",
+            "stage": "resilience",
+            "x": 75,
+            "y": 50,
+            "responsibility": "Buffers document creates, edits, deletions, and ACL changes partitioned by `doc_id`.",
+            "details": [
+              "Partitioning by `doc_id` preserves per-document mutation order."
+            ]
+          },
+          {
+            "id": "index-workers",
+            "label": "Chunk & Embed Workers",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 95,
+            "y": 50,
+            "responsibility": "Chunks updated docs, generates embeddings in batches, writes new segments, and marks old chunks deleted.",
+            "details": [
+              "Uses content hashes to skip re-embedding unchanged chunks on metadata-only edits."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "gateway"
+          },
+          {
+            "from": "gateway",
+            "to": "lexical-shards"
+          },
+          {
+            "from": "gateway",
+            "to": "vector-shards"
+          },
+          {
+            "from": "ingest-queue",
+            "to": "index-workers"
+          },
+          {
+            "from": "index-workers",
+            "to": "lexical-shards"
+          },
+          {
+            "from": "index-workers",
+            "to": "vector-shards"
+          }
+        ],
+        "flows": [
+          {
+            "id": "hybrid-query-path",
+            "label": "Parallel hybrid query + RRF fusion",
+            "steps": [
+              {
+                "from": "client",
+                "to": "gateway",
+                "label": "1. POST /v1/retrieve (query + user_token)"
+              },
+              {
+                "from": "gateway",
+                "to": "lexical-shards",
+                "label": "2a. BM25 top-50 with ACL bitmap"
+              },
+              {
+                "from": "gateway",
+                "to": "vector-shards",
+                "label": "2b. Quantized HNSW top-50 with inline ACL"
+              },
+              {
+                "from": "gateway",
+                "to": "client",
+                "label": "3. Fuse via RRF (k=60), rescore top-20, return top-10"
+              }
+            ]
+          },
+          {
+            "id": "acl-and-doc-mutation",
+            "label": "Ordered document update & tombstone",
+            "steps": [
+              {
+                "from": "ingest-queue",
+                "to": "index-workers",
+                "label": "1. Consume doc update keyed by doc_id"
+              },
+              {
+                "from": "index-workers",
+                "to": "lexical-shards",
+                "label": "2. Append new postings + tombstone old chunk IDs"
+              },
+              {
+                "from": "index-workers",
+                "to": "vector-shards",
+                "label": "3. Insert new HNSW nodes + flip deleted bitset"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "restrictive-acl-collapse",
+            "label": "Highly selective ACL starves HNSW post-filtering",
+            "affected": [
+              "gateway",
+              "vector-shards"
+            ],
+            "impact": "If post-filtering drops 99% of top-50 HNSW hits, the user receives 0 or 1 results instead of 10.",
+            "mitigation": "Evaluate ACL bitsets inline during HNSW graph traversal and fall back to exact flat scan over the tenant's bitmap when permitted chunks < 5,000."
+          },
+          {
+            "id": "embedding-worker-backlog",
+            "label": "Bulk document upload saturates embedding GPUs",
+            "affected": [
+              "ingest-queue",
+              "index-workers"
+            ],
+            "impact": "New documents miss vector search for minutes while waiting on embedding throughput.",
+            "mitigation": "Index BM25 postings immediately so exact keyword queries see fresh documents in seconds, while vector workers drain batched embeddings asynchronously."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/v1/retrieve",
+            "description": "Runs hybrid BM25 + dense retrieval scoped by caller principal IDs and returns ranked chunks with provenance."
+          },
+          {
+            "method": "PUT",
+            "path": "/v1/documents/{docId}",
+            "description": "Publishes an idempotent document revision event (content + ACL principals) to the ingestion stream."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "chunk_record",
+            "note": "Immutable per-version chunk stored across inverted and vector shards; old versions are soft-deleted via tombstones.",
+            "fields": [
+              {
+                "name": "chunk_id",
+                "type": "uint64",
+                "note": "monotonically allocated internal segment ID"
+              },
+              {
+                "name": "doc_id",
+                "type": "string",
+                "note": "source document identifier and partition key"
+              },
+              {
+                "name": "version",
+                "type": "uint64",
+                "note": "document revision to fence out-of-order replays"
+              },
+              {
+                "name": "acl_principals",
+                "type": "string[]",
+                "note": "sorted user/group IDs permitted to read this chunk"
+              },
+              {
+                "name": "embedding_q8",
+                "type": "int8[1024]",
+                "note": "RAM-resident quantized vector; FP16 copy lives on NVMe"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "score-fusion-strategy",
+            "question": "How should BM25 scores and cosine similarity scores be combined into one ranked list?",
+            "options": [
+              {
+                "label": "Reciprocal Rank Fusion (RRF: `1 / (k + rank)`) followed by optional cross-encoder rerank on top-20",
+                "verdict": "strong",
+                "feedback": "BM25 is unbounded while cosine sits in `[-1, 1]`. RRF depends only on rank positions, requires no brittle per-corpus weight tuning, and feeds clean candidates into a reranker."
+              },
+              {
+                "label": "Raw linear sum `BM25 + cosine` without normalization",
+                "verdict": "weak",
+                "feedback": "BM25 scores (often 5–30) drown out cosine similarity (0.2–0.9), effectively turning hybrid search into pure keyword search."
+              },
+              {
+                "label": "Run a cross-encoder reranker directly over all 50M chunks",
+                "verdict": "weak",
+                "feedback": "Cross-encoders encode query + chunk jointly and cost milliseconds per pair; running them at first-stage scale blows the 150 ms budget by orders of magnitude."
+              }
+            ]
+          },
+          {
+            "id": "acl-filtering-mode",
+            "question": "Where should document-level ACL permissions be checked?",
+            "options": [
+              {
+                "label": "Pre-filter / inline bitset check during HNSW and BM25 traversal, with exact scan fallback for tiny subsets",
+                "verdict": "strong",
+                "feedback": "Maintains recall even when a user can only read 0.5% of the corpus, while keeping latency bounded."
+              },
+              {
+                "label": "Retrieve global top-20 first, then discard unauthorized chunks in the gateway",
+                "verdict": "weak",
+                "feedback": "Post-filtering frequently returns zero results for restricted users and wastes retrieval budget on unreadable documents."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "RAM pressure from keeping 50M full-precision FP32 vectors plus HNSW adjacency lists resident in memory.",
+          "Tail latency spikes when a query triggers cross-encoder reranking over oversized candidate sets or un-batched query embedding."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Int8 scalar quantization in RAM + FP16 NVMe rescoring over pure FP32 HNSW in RAM",
+            "pro": "Cuts vector memory ~4× with minimal recall loss after top-100 full-precision rescoring",
+            "con": "Adds a small NVMe random read per query for the top-100 candidate vectors"
+          },
+          {
+            "choice": "RRF over learned linear score weighting",
+            "pro": "Robust across wildly different query types and domain vocabularies with zero training labels",
+            "con": "Ignores score confidence gaps (e.g., an exact SKU match vs a weak semantic neighbor)"
+          }
+        ],
+        "interviewPoints": [
+          "Contrast why dense embeddings miss exact error codes/IDs while BM25 misses synonyms, motivating two-stage hybrid retrieval.",
+          "Size the memory footprint of 50M vectors (dimensions × bytes × HNSW graph overhead) and justify quantization + disk rescoring.",
+          "Walk through the ACL post-filtering recall trap and how inline bitsets + exact-scan fallback solve it."
+        ]
+      }
+    },
+    {
+      "id": "velox-linux-foundation-execution",
+      "title": "Velox joins the Linux Foundation: converging on shared vectorized execution",
+      "summary": "Meta is contributing its C++ vectorized execution engine Velox to the Linux Foundation—a milestone for why lakehouse and OLAP systems are consolidating on common execution kernels.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-engineering",
+        "olap",
+        "distributed-processing",
+        "open-source",
+        "data-warehousing"
+      ],
+      "learningObjectives": [
+        "Separate query planning/coordination from vectorized operator execution in modern data engines",
+        "Understand why sharing one C++ columnar execution engine reduces duplicated engineering across SQL and Spark stacks"
+      ],
+      "sources": [
+        {
+          "title": "Meta Is Contributing Velox to the Linux Foundation",
+          "url": "https://engineering.fb.com/2026/12/07/open-source/meta-is-contributing-velox-to-the-linux-foundation",
+          "publisher": "Engineering at Meta",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Following up on yesterday's dive into columnar formats like Parquet and Arrow, Meta announced it is contributing **Velox**—its open-source C++ unified execution engine—to the **Linux Foundation**, alongside plans to launch a vendor-neutral Velox Foundation.\n\nFor years, every distributed query engine (Presto, Spark, Hive, and internal batch engines) rebuilt the exact same low-level physical operators: hash joins, dictionary-aware aggregations, SIMD expression evaluation, and Parquet/ORC readers. Splitting **control-plane planning** from a shared **vectorized C++ execution library** changes that economics:"
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "**Write operators once:** Optimizations to columnar memory layouts, vectorized hash tables, or pushdown filters immediately benefit every frontend engine plugged into the execution kernel.",
+            "**Neutral governance matters for adoption:** Moving Velox under the Linux Foundation removes single-vendor lock-in concerns for data platforms building native C++ accelerators under JVM-based planners.",
+            "**The trade-off at the boundary:** Cross-language stacks (such as Java/Scala planners calling C++ kernels via Arrow or JNI) require strict memory-ownership accounting so off-heap buffers do not hide OOM pressure from cluster schedulers."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank-provenance-gap-training",
+      "title": "The rank-provenance gap: silent topology mismatches in distributed LLM training",
+      "summary": "A measurement study shows how launch stacks can silently overwrite explicit GPU rank placements—letting training jobs run cleanly while degrading interconnect locality.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "distributed-systems",
+        "gpu-computing",
+        "ai-platform",
+        "ai-observability",
+        "networking"
+      ],
+      "learningObjectives": [
+        "Recognize how launcher layers (scheduler, MPI/torchrun, NCCL) can overwrite intended topology-aware rank assignments",
+        "Identify why silent rank remapping degrades collective throughput without throwing launch errors"
+      ],
+      "sources": [
+        {
+          "title": "The Rank-Provenance Gap: Silent Remapping and Its Cost in Distributed LLM Training",
+          "url": "https://arxiv.org/abs/2612.06664",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Distributed LLM training assigns tensor, pipeline, and data-parallel groups under a strict assumption: high-bandwidth **tensor-parallel** peers sit on the same node over NVLink, while lower-traffic **data-parallel** collectives span inter-node InfiniBand/RoCE rails.\n\nA new arXiv cs.DC technical report highlights a failure mode called the **rank-provenance gap**: in multi-layer launch stacks, whichever launcher layer assigns worker ranks *last* can silently replace an operator's explicit topology-aware placement. Because the job still initializes and converges, no crash alerts fire—yet collective traffic leaks onto slower fabric tiers."
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "**Verify actual vs intended rank maps:** Log `(hostname, GPU UUID, global_rank, local_rank)` at initialization and assert that every tensor-parallel group shares a physical host before running hours of training.",
+            "**Watch step-time regressions without OOMs:** When GPU utilization drops while network wait climbs, silent rank remapping is a prime suspect alongside stragglers and fabric congestion."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "copilot-fusion-model-routing",
+      "title": "Per-turn model routing: choosing reasoning effort dynamically in coding agents",
+      "summary": "GitHub's Copilot Fusion chooses models, workflows, and reasoning effort per turn—illustrating how production AI platforms cut inference cost without sacrificing multi-step quality.",
+      "estimatedMinutes": 4,
+      "difficulty": "intermediate",
+      "tags": [
+        "ai-agents",
+        "ai-platform",
+        "llm-systems",
+        "inference-optimization",
+        "ai-evaluation"
+      ],
+      "learningObjectives": [
+        "Distinguish single-model agent loops from per-turn model and reasoning-effort routing",
+        "Explain why agentic evals must measure end-to-end task success alongside token cost"
+      ],
+      "sources": [
+        {
+          "title": "Copilot Fusion: #1 among coding agents, at one-third the cost",
+          "url": "https://blog.github.com/ai-and-ml/copilot-fusion-1-among-coding-agents-at-one-third-the-cost",
+          "publisher": "GitHub Blog: Engineering",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Not every step inside an agentic coding loop needs maximum reasoning tokens. Reading a directory listing, summarizing a stack trace, or applying a small deterministic edit has a very different difficulty profile from planning a cross-module refactor.\n\nGitHub Engineering published **Copilot Fusion**, which selects the model, workflow, and reasoning effort **on every turn** of a coding task—ranking first on the Artificial Analysis Coding Agent Index at roughly one-third the cost of a static frontier-model baseline. For Applied AI interviews, the lesson is clear: treat **routing** as a first-class systems layer governed by offline benchmark suites and online cost/latency budgets."
+        }
+      ]
+    },
+    {
+      "id": "radar-meta-asea-inference",
+      "title": "ASEA: orchestrating ads inference fleet efficiency with AI agents",
+      "summary": "Meta's Ads Serving Efficiency Agent (ASEA) coordinates capacity optimization across its ads inference fleet, contributing to roughly two-thirds of its target efficiency gains in four months.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-agents",
+        "ai-platform",
+        "inference-optimization",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "From Domain Expertise to AI Agents: Scaling Ads Inference Fleet Optimization at Meta",
+          "url": "https://engineering.fb.com/2026/12/07/ml-applications/from-domain-expertise-to-ai-agents-scaling-ads-inference-fleet-optimization-at-meta",
+          "publisher": "Engineering at Meta",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Fleet-wide inference tuning—batching, hardware placement, kernel flags—usually bottlenecks on scarce domain experts; agentic orchestration turns repeatable optimization playbooks into continuous fleet sweeps.",
+      "takeaways": [
+        "Codifies expert performance-tuning workflows under a top-level orchestration agent (ASEA).",
+        "Reportedly contributed about two-thirds of Meta's ads inference capacity efficiency target in its first four months.",
+        "Highlights the shift toward guarded, verifiable agent loops for production infrastructure tuning."
+      ],
+      "relatedConcepts": [
+        "Inference fleet optimization",
+        "Capacity engineering",
+        "AI platform agents"
+      ]
+    },
+    {
+      "id": "radar-opensearch-15tb-logs",
+      "title": "Sub-second log search: moving 15 TB off PostgreSQL to OpenSearch and Redis",
+      "summary": "Bajaj General Insurance migrated a 15 TB PostgreSQL log store to tiered Amazon OpenSearch Service and ElastiCache for Redis, cutting search times from tens of seconds to milliseconds.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "databases",
+        "data-engineering",
+        "system-design",
+        "ai-observability"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "How Bajaj General Insurance achieved sub-second log search with Amazon OpenSearch Service",
+          "url": "https://aws.amazon.com/blogs/architecture/how-bajaj-general-insurance-achieved-sub-second-log-search-with-amazon-opensearch-service",
+          "publisher": "AWS Architecture Blog",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "A textbook system-design lesson: relational OLTP databases choke when asked to serve multi-terabyte full-text log searches, whereas inverted search indexes plus tiered storage and Redis caching match the access pattern.",
+      "takeaways": [
+        "Replaces a 15 TB PostgreSQL observability store with Amazon OpenSearch Service.",
+        "Pairs hot/warm tiered storage with ElastiCache for Redis to reach sub-second dashboard queries.",
+        "Reinforces when to move full-text analytical scans out of OLTP primary tables."
+      ],
+      "relatedConcepts": [
+        "Search indexes",
+        "Tiered storage",
+        "Observability pipelines"
+      ]
+    },
+    {
+      "id": "radar-hybrid-llm-state-cache",
+      "title": "Slot-efficient recurrent state caching for hybrid LLM serving",
+      "summary": "Proposes running active generation with exact recurrent state while compressing cached prefix states in hybrid linear-attention/SSM language models.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Run Exact, Rest Compressed: Slot-Efficient Recurrent State Caching for Hybrid LLM Serving",
+          "url": "https://arxiv.org/abs/2612.07603",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Hybrid models swap most attention layers for linear-attention or state-space layers whose fixed-size recurrent state still bottlenecks concurrency when engines over-reserve full-precision state slots for prefix caching.",
+      "takeaways": [
+        "Keeps full-precision recurrent state slots only for actively decoding tokens.",
+        "Compresses idle prefix-cached states so serving engines avoid capping batch concurrency.",
+        "Extends KV-cache memory management techniques to hybrid SSM/transformer architectures."
+      ],
+      "relatedConcepts": [
+        "Recurrent state caching",
+        "Hybrid SSM-attention models",
+        "LLM serving memory"
+      ]
+    },
+    {
+      "id": "radar-ibm-iam-governance",
+      "title": "Automating IAM access key governance across 200+ accounts",
+      "summary": "IBM's Hyperscaler Center of Excellence automated IAM key rotation across 200+ AWS accounts, raising compliance from 49.3% to 100% in 26 days.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "security",
+        "cloud",
+        "devops"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "How IBM automated IAM access key governance at enterprise scale",
+          "url": "https://aws.amazon.com/blogs/architecture/how-ibm-automated-iam-access-key-governance-at-enterprise-scale",
+          "publisher": "AWS Architecture Blog",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Long-lived static credentials remain one of the easiest ways into cloud environments; automated inventory, pre-enforcement notifications, and staged rotation turn compliance from manual ticket chasing into policy.",
+      "takeaways": [
+        "Scaled across 200+ AWS accounts in 26 days, moving compliance from 49.3% to 100%.",
+        "Over half of non-compliant keys were rotated voluntarily via automated workflows before hard enforcement.",
+        "Demonstrates the value of gradual warnings and clear ownership routing before disabling keys."
+      ],
+      "relatedConcepts": [
+        "IAM key rotation",
+        "Policy-as-code",
+        "Blast-radius reduction"
+      ]
+    },
+    {
+      "id": "drill-dsa-patterns",
+      "title": "Name the pattern: ten DSA problems, constraints first",
+      "summary": "Read the problem constraints and wording, then pick the starting algorithmic pattern—including eight untouched patterns and two twists on familiar ones.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "coding-interviews",
+        "pattern-recognition",
+        "algorithms"
+      ],
+      "learningObjectives": [
+        "Separate backtracking from DP using `n ≤ 16` + 'return all' vs `n ≤ 10^4` + 'count/optimize'",
+        "Spot when a constraint twist changes an interval or stack problem into a different approach"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "instructions": "Don't write code yet. Read the story and especially the constraints (`n ≤ 16`, `n ≤ 300`, `n ≤ 10^5`, `O(1) space`), then choose the right pattern.",
+      "items": [
+        {
+          "id": "first-broken-commit",
+          "prompt": "A repository has `n` sorted commit builds `[1..n]` where every build before a breaking commit passes and every build from that commit onward fails. Find the first broken commit index. `n ≤ 10^9`.",
+          "options": [
+            "Two pointers from both ends",
+            "Binary search",
+            "Sliding window",
+            "Prefix sums"
+          ],
+          "answer": 1,
+          "pattern": "binary-search",
+          "signal": "Monotonic false-then-true predicate over an ordered range of `10^9` items.",
+          "trap": "A linear scan or two pointers from the ends takes `O(n)`—far too slow for `n = 10^9`. Binary search finishes in ~30 checks (`O(log n)`).",
+          "explanation": "Set `lo = 1, hi = n`; while `lo < hi`, test `mid`. If `isBroken(mid)` is true, move `hi = mid`; else `lo = mid + 1`."
+        },
+        {
+          "id": "k-workers-max-load",
+          "prompt": "Split `n` contiguous telemetry files of given sizes across `k` sequential worker chunks so the **largest** chunk size is as small as possible. `n ≤ 10^5`, file sizes `≤ 10^4`.",
+          "options": [
+            "Greedy: balance current totals left to right",
+            "Min-heap of chunk totals",
+            "Binary search on the answer",
+            "Backtracking over split points"
+          ],
+          "answer": 2,
+          "pattern": "binary-search-on-answer",
+          "signal": "\"Minimize the maximum\" over contiguous partitions with `n ≤ 10^5`.",
+          "trap": "Greedy without a target cap cannot tell where to cut, and backtracking is exponential. Fixing a candidate cap `mid` reduces feasibility to a single `O(n)` pass.",
+          "explanation": "Binary search the cap between `max(sizes)` and `sum(sizes)` using a greedy linear partition check. `O(n log(sum))`."
+        },
+        {
+          "id": "all-valid-ip-splits",
+          "prompt": "Given a digit string `s` of length `≤ 12`, return **all** valid IPv4 addresses formed by inserting three dots into `s`.",
+          "options": [
+            "Backtracking",
+            "DP, one dimension",
+            "Sliding window",
+            "Trie"
+          ],
+          "answer": 0,
+          "pattern": "backtracking",
+          "signal": "\"Return all\" valid configurations on a tiny input (`length ≤ 12`).",
+          "trap": "1D DP can count how many valid splits exist, but listing every actual string requires exploring and pruning the search tree.",
+          "explanation": "Branch at 1, 2, or 3 digits per octet, prune numbers `> 255` or with leading zeros, and record when 4 octets consume the string."
+        },
+        {
+          "id": "two-unique-packet-ids",
+          "prompt": "In a stream buffer of `n` integers, every packet ID appears **exactly twice** except **two** unique IDs that appear once each. Return both unique IDs using **O(1) extra space**. `n ≤ 10^5`.",
+          "options": [
+            "Hash map of counts",
+            "Sort and scan neighbors",
+            "Heap / top-k",
+            "Bit manipulation (XOR + rightmost set bit)"
+          ],
+          "answer": 3,
+          "pattern": "bit-manipulation",
+          "signal": "Pairs cancel out, two singletons remain, and **O(1) extra space** forbids hash maps.",
+          "trap": "A hash map takes `O(n)` memory; in-place sorting takes `O(n log n)` time and mutates the input. XOR gives `a ^ b` in `O(n)` time and `O(1)` space.",
+          "explanation": "XOR all numbers to get `x = a ^ b`. Pick any set bit in `x` (`x & -x`) where `a` and `b` differ, then XOR the two halves separately to isolate `a` and `b`."
+        },
+        {
+          "id": "non-adjacent-cache-value",
+          "prompt": "An array lists cache slot hit values `v[0..n-1]`. Picking slot `i` prevents picking `i - 1` or `i + 1`. Maximize total hit value. `n ≤ 10^5`.",
+          "options": [
+            "Greedy: sort values descending and pick non-adjacent",
+            "DP, one dimension",
+            "Sliding window",
+            "Binary search on the answer"
+          ],
+          "answer": 1,
+          "pattern": "dp-1d",
+          "signal": "Linear sequence, local exclusion (`i - 1` vs `i`), maximize total over `n ≤ 10^5`.",
+          "trap": "Greedy fails on `[2, 7, 9, 3, 1]` or `[4, 5, 4]`: picking `5` blocks both `4`s (`5 < 8`).",
+          "explanation": "`dp[i] = max(dp[i - 1], dp[i - 2] + v[i])`, rolling in two variables for `O(n)` time and `O(1)` space."
+        },
+        {
+          "id": "min-edit-distance-traces",
+          "prompt": "Given two request trace strings `a` and `b` of lengths `≤ 1000`, find the minimum single-character inserts, deletes, or replacements to turn `a` into `b`.",
+          "options": [
+            "Two pointers",
+            "Hashing",
+            "DP, grid or two sequences",
+            "Backtracking"
+          ],
+          "answer": 2,
+          "pattern": "dp-2d",
+          "signal": "Comparing two independent sequences (`m, n ≤ 1000`) for minimum alignment cost.",
+          "trap": "Two pointers cannot decide whether to insert, delete, or substitute when characters mismatch; `m, n ≤ 1000` fits an `O(mn)` table cleanly.",
+          "explanation": "`dp[i][j]` tracks the edit distance between `a[0..i)` and `b[0..j)`, transitioning from match, insert, delete, or replace."
+        },
+        {
+          "id": "exact-budget-subset",
+          "prompt": "Given `n` micro-benchmark costs (`n ≤ 200`) and a target budget `B ≤ 10^4`, decide whether a subset of jobs sums to **exactly** `B` (each job used at most once).",
+          "options": [
+            "DP, knapsack / subset",
+            "Greedy: take largest jobs under remaining budget",
+            "Two pointers on unsorted array",
+            "Monotonic stack"
+          ],
+          "answer": 0,
+          "pattern": "dp-knapsack",
+          "signal": "Exact target sum `B ≤ 10^4` from arbitrary item sizes (`n ≤ 200`).",
+          "trap": "Greedy fails when picking a large job leaves an unfillable remainder (e.g., `[6, 5, 4]` for `B = 9`).",
+          "explanation": "Boolean 0/1 knapsack DP `reachable[s]`: iterate items outer, sums `B` down to `cost` inner so each item counts once. `O(n·B)`."
+        },
+        {
+          "id": "merge-adjacent-shards-cost",
+          "prompt": "You have `n` shard files in a fixed line (`n ≤ 300`). Merging two adjacent files into one costs the sum of their sizes. Find the minimum total cost to merge all `n` files into one.",
+          "options": [
+            "Greedy: always merge the smallest adjacent pair",
+            "Prefix sums alone",
+            "Union-find",
+            "DP, interval"
+          ],
+          "answer": 3,
+          "pattern": "dp-interval",
+          "signal": "Fixed-order adjacent merges, cost depends on subarray split, tiny `n ≤ 300` (`O(n^3)`).",
+          "trap": "Greedy fails when merging a locally small pair traps a huge file into being summed multiple extra times; `n ≤ 300` is the classic interval-DP tell.",
+          "explanation": "`dp[l][r] = min_{l ≤ k < r}(dp[l][k] + dp[k+1][r]) + sum(l..r)` computed over increasing interval lengths."
+        },
+        {
+          "id": "max-non-overlapping-jobs",
+          "prompt": "Given reservation intervals `[start, end)`, choose the **maximum number** of non-overlapping reservations you can accept (twist: don't merge—pick a subset). `n ≤ 10^5`.",
+          "options": [
+            "Intervals: sort by start time and merge",
+            "Intervals: sort by end time and pick greedily",
+            "DP, interval",
+            "Backtracking"
+          ],
+          "answer": 1,
+          "pattern": "intervals",
+          "signal": "`[start, end)` pairs asking for maximum **count** of disjoint intervals.",
+          "trap": "Sorting by **start** time (as in `mergeIntervals`) fails when a long job starts early, e.g., `[1, 100]` blocks `[2, 3]` and `[4, 5]`. Sort by earliest **end** time instead.",
+          "explanation": "Sorting by `end` ascending and always accepting the next interval with `start >= lastEnd` leaves maximum room for remaining intervals in `O(n log n)`."
+        },
+        {
+          "id": "largest-latency-rectangle",
+          "prompt": "Given a bar chart of `n` consecutive latency bucket heights (`n ≤ 10^5`), find the area of the **largest axis-aligned rectangle** under the bars (twist: not just next warmer element).",
+          "options": [
+            "Sliding window",
+            "Divide and conquer in O(n^2) worst case",
+            "Monotonic stack",
+            "Heap / top-k"
+          ],
+          "answer": 2,
+          "pattern": "monotonic-stack",
+          "signal": "For each bar `h[i]`, you need the nearest **smaller** bar to its left and right (`n ≤ 10^5`).",
+          "trap": "A heap gives the global minimum bar, not the nearest lower bar bounding each column's width. A sliding window cannot jump back to earlier peaks.",
+          "explanation": "Keep an increasing stack of bar indices. When a shorter bar arrives, pop taller bars and compute each popped bar's max rectangle using the new bar as its right boundary and the previous stack top as its left boundary. `O(n)`."
+        }
+      ]
+    },
+    {
+      "id": "drill-design-blocks",
+      "title": "Pick the building block: six system bottlenecks",
+      "summary": "Match six real production symptoms to the right system-design primitive—and see when reaching for the wrong block makes things worse.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "distributed-systems",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Distinguish autoscaling from fixed-database bottlenecks and flash spikes",
+        "Know when backpressure, batching, caching, CDNs, or circuit breakers solve the bottleneck"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "system-design",
+      "instructions": "Read the symptom and constraints carefully, then pick the first-principles building block that directly addresses the bottleneck.",
+      "items": [
+        {
+          "id": "diurnal-stateless-traffic",
+          "prompt": "Stateless API workers run at 20% CPU overnight and hit 92% CPU between 9:00 and 18:00 as traffic climbs gradually over 45 minutes; container warmup takes 90 seconds and the downstream DB sits at 30% CPU.",
+          "options": [
+            "Shard the database",
+            "Add a CDN in front of POST endpoints",
+            "Autoscaling on CPU / request concurrency",
+            "Add a circuit breaker"
+          ],
+          "answer": 2,
+          "pattern": "autoscaling",
+          "signal": "Predictable diurnal ramp (45 min) >> warmup time (90 s), stateless compute saturated while DB has ample headroom.",
+          "trap": "Autoscaling fails on 10-second flash spikes faster than cold-start or when a single primary DB is the bottleneck—neither applies here.",
+          "explanation": "Horizontal autoscaling adds worker capacity during daytime peaks and scales down overnight to cut idle spend."
+        },
+        {
+          "id": "unbounded-queue-oom",
+          "prompt": "A downstream billing service slows from 40 ms to 2 s; upstream workers keep buffering incoming jobs in an unbounded in-memory queue and retrying failed calls immediately, triggering cascading OOM crashes.",
+          "options": [
+            "Backpressure (bounded queues + load shedding + jittered backoff)",
+            "Double the worker heap size",
+            "Add a read replica",
+            "Move static assets to a CDN"
+          ],
+          "answer": 0,
+          "pattern": "backpressure",
+          "signal": "Unbounded queue + retry storm + OOM under slow downstream.",
+          "trap": "Raising heap size only delays the OOM and stretches GC pauses. Without shedding or bounded queues, callers keep pushing work faster than it drains.",
+          "explanation": "Cap queue depth, return `429`/`503` with `Retry-After` once full, and replace tight retry loops with exponential backoff + jitter."
+        },
+        {
+          "id": "tiny-telemetry-writes",
+          "prompt": "Agents emit 120,000 tiny 200-byte telemetry events/sec; per-event network round trips and disk fsyncs saturate CPU and IOPS even though total payload is only 24 MB/s and dashboards tolerate 500 ms freshness.",
+          "options": [
+            "Add a CDN",
+            "Add a circuit breaker",
+            "Shard across 50 databases immediately",
+            "Batching (size- or time-bounded micro-batches)"
+          ],
+          "answer": 3,
+          "pattern": "batching",
+          "signal": "Tiny payloads (200 B), high event rate (120k/s), per-call overhead dominates, 500 ms latency budget.",
+          "trap": "Batching hurts ultra-low-latency, low-QPS calls, but when per-request overhead dominates and 100–500 ms delay is fine, flushing every N items or T ms cuts syscall/network overhead by 10–100×.",
+          "explanation": "Buffer events up to e.g. 500 records or 100 ms before issuing a single bulk RPC and grouped WAL flush."
+        },
+        {
+          "id": "hot-config-reads",
+          "prompt": "Every API request reads the same 500 feature-flag records from PostgreSQL at 30,000 QPS, pushing DB CPU to 90%. Flags change at most twice per hour and 30-second staleness is acceptable.",
+          "options": [
+            "Put Kafka in front of feature-flag reads",
+            "Cache with short TTL + singleflight coalescing",
+            "Shard feature flags across 8 Postgres instances",
+            "Switch to batching"
+          ],
+          "answer": 1,
+          "pattern": "cache",
+          "signal": "Massive read:write ratio, tiny hot keyset (500 keys), explicit 30 s staleness tolerance.",
+          "trap": "Sharding or queuing reads adds operational weight without stopping repeated identical lookups; a cache without coalescing risks stampedes on TTL expiry.",
+          "explanation": "Serve feature flags from in-process or Redis cache with a 30 s TTL and request coalescing on misses."
+        },
+        {
+          "id": "global-js-bundle-ttfb",
+          "prompt": "Users in Singapore and Frankfurt see 650 ms TTFB downloading unauthenticated 2 MB documentation bundles and public API schemas served from a single origin in us-east-1.",
+          "options": [
+            "CDN / edge caching",
+            "Read replicas in us-east-1",
+            "Autoscaling origin web servers",
+            "Circuit breaker"
+          ],
+          "answer": 0,
+          "pattern": "cdn",
+          "signal": "Distant users + speed-of-light RTT + public cacheable GET assets.",
+          "trap": "Adding servers or replicas in the same origin region cannot beat trans-oceanic TCP/TLS round-trip latency.",
+          "explanation": "Terminate TLS and serve immutable/versioned static assets from edge PoPs close to users with `Cache-Control` headers."
+        },
+        {
+          "id": "failing-fraud-api-threads",
+          "prompt": "An external third-party fraud-check API hangs for 30 s per call during an outage. Every checkout request blocks a worker thread until timeout, exhausting the entire checkout thread pool even for low-risk orders.",
+          "options": [
+            "Raise the timeout from 30 s to 60 s",
+            "Add a CDN",
+            "Circuit breaker + short timeout + degraded fallback",
+            "Batch checkout calls every 10 seconds"
+          ],
+          "answer": 2,
+          "pattern": "circuit-breaker",
+          "signal": "Failing external dependency piling up worker threads on long timeouts.",
+          "trap": "Raising timeouts holds threads even longer and accelerates pool exhaustion; retries against a dead dependency amplify the pile-up.",
+          "explanation": "Enforce a tight timeout (e.g., 300 ms), trip the circuit breaker after elevated error rates to fail fast, and route low-risk orders through a rule-based fallback while probing recovery via half-open calls."
+        }
+      ]
+    },
+    {
+      "id": "scenario-fde-claims-copilot",
+      "title": "\"We want an AI copilot for claims adjusters\" in three weeks",
+      "summary": "A regional insurer's VP wants a claims copilot live in 21 days to cut backlog. Four field decisions: discovery, smallest Week-1 slice, handling an unsafe PII ask, and proving impact.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "behavioral",
+        "ai-evaluation",
+        "ai-safety-guardrails",
+        "system-design-interviews"
+      ],
+      "learningObjectives": [
+        "Ground ambiguous customer pilots in real operator workflows and dirty sample data before picking models",
+        "Push back on unsafe PII/auto-approval shortcuts with concrete risk framing and safe alternatives",
+        "Prove pilot ROI using baseline vs pilot metrics and an honest error breakdown"
+      ],
+      "sources": [],
+      "type": "scenario",
+      "domain": "fde-customer",
+      "role": "You're the forward deployed engineer embedded with the customer",
+      "setup": "A regional insurer's VP of Claims tells you on Monday morning: \"We want an AI copilot for our 120 claims adjusters live in a three-week pilot to cut our backlog by 40%.\" Adjusters currently flip between an AS/400 policy screen, scanned PDF repair invoices, and an Excel exception tracker.",
+      "steps": [
+        {
+          "id": "discovery-first",
+          "situation": "Day 1 kickoff with the VP and two engineering managers.",
+          "question": "What do you ask for first?",
+          "options": [
+            {
+              "label": "Ask which foundation model vendor and vector database they want in production",
+              "verdict": "wrong",
+              "feedback": "Picking storage or models before watching the workflow locks in guesses and gives the VP nothing concrete to react to."
+            },
+            {
+              "label": "Sit with two adjusters for a shift and pull 50 real recent claims (invoices + policy PDFs) to see where time goes",
+              "verdict": "best",
+              "feedback": "Direct observation plus real dirty files exposes the real bottleneck—scanned PDFs, missing fields, lookup toil—far better than slide decks."
+            },
+            {
+              "label": "Draft a 25-page requirements spec and wait for legal + ops sign-off before writing code",
+              "verdict": "premature",
+              "feedback": "A three-week pilot dies in a spec phase. Lock only clear non-goals and ship working software on real data within days."
+            },
+            {
+              "label": "Request API documentation for every internal system on the org chart",
+              "verdict": "reasonable",
+              "feedback": "Helpful for Week 2 integration, but broad system mapping before knowing the core adjuster task wastes Day 1 focus."
+            }
+          ],
+          "principle": "Start from the operator's real workflow and raw data samples, not tech preferences or exhaustive docs."
+        },
+        {
+          "id": "week-one-slice",
+          "situation": "Shadowing reveals adjusters spend ~65% of each claim cross-checking invoice line items against exclusion clauses in 80-page policy PDFs. About 12% of scanned invoices are blurry or missing part codes.",
+          "question": "What do you ship as your Week-1 vertical slice?",
+          "options": [
+            {
+              "label": "An autonomous agent that reads invoices and auto-approves or denies payouts",
+              "verdict": "wrong",
+              "feedback": "Unbounded liability, zero eval baseline, and an unacceptable mistake cost on Week 1."
+            },
+            {
+              "label": "An extraction and policy-citation sidecar: flags suspect invoice lines with clickable PDF page citations for adjuster sign-off, and quarantines blurry/incomplete scans to manual review",
+              "verdict": "best",
+              "feedback": "Targets the 65% toil directly, preserves human sign-off on every decision, proves provenance with page citations, and refuses to guess on unreadable scans."
+            },
+            {
+              "label": "Run an OCR cleanup pipeline over the entire 10-year historical claim archive first",
+              "verdict": "premature",
+              "feedback": "Weeks of backfill work before a single adjuster sees relief. Clean and quarantine incoming pilot claims at the boundary instead."
+            },
+            {
+              "label": "Fine-tune a custom 70B model on five years of adjuster payout notes",
+              "verdict": "premature",
+              "feedback": "The bottleneck is exact line-item extraction and clause grounding—fine-tuning before you have a baseline eval freezes stale habits."
+            }
+          ],
+          "principle": "Ship a narrow, verifiable slice with clickable source provenance, human sign-off, and an explicit quarantine path for bad inputs."
+        },
+        {
+          "id": "pii-and-scope",
+          "situation": "Mid-Week 2: the VP loves the citations, then asks to drop human review for claims under $1,500 and send unredacted policyholder SSNs and medical notes to an external public API endpoint so the Friday executive demo looks seamless.",
+          "question": "How do you respond?",
+          "options": [
+            {
+              "label": "Temporarily turn off PII redaction for Friday's demo so the VP stays happy",
+              "verdict": "wrong",
+              "feedback": "Sending raw SSNs and medical records to an external non-VPC endpoint creates immediate legal and breach exposure you cannot undo after a demo."
+            },
+            {
+              "label": "Hold the line on PII and human sign-off: tokenize/redact PII locally (or route strictly inside their zero-retention VPC endpoint) and offer a clear trade-off matrix—keep Friday's safe human-in-the-loop demo, or scope auto-triage only after Week-3 precision evals pass",
+              "verdict": "best",
+              "feedback": "Respects the VP's urgency with a workable safe demo while protecting customer data and refusing unverified autonomous payouts."
+            },
+            {
+              "label": "Freeze the entire pilot until a multi-month security review board reconvenes",
+              "verdict": "premature",
+              "feedback": "Blocking everything ignores safe technical paths (local PII redaction or synthetic demo records) that keep momentum alive."
+            },
+            {
+              "label": "Agree to explore auto-approval in Week 3 without addressing the Friday PII request",
+              "verdict": "reasonable",
+              "feedback": "Good instinct on deferring scope, but failing to resolve the unsafe PII endpoint ask immediately leaves risk on the table."
+            }
+          ],
+          "principle": "Never trade away PII boundaries or unverified autonomy for a demo; unblock stakeholders with safe redaction or synthetic data and explicit trade-offs."
+        },
+        {
+          "id": "prove-impact",
+          "situation": "End of Week 3: 400 live claims processed through the sidecar by 8 pilot adjusters. The VP asks: \"Did this work, and should we roll out to all 120 adjusters?\"",
+          "question": "How do you present the outcome?",
+          "options": [
+            {
+              "label": "Demo the five claims where the copilot saved the most time",
+              "verdict": "wrong",
+              "feedback": "Cherry-picked highlights erode trust the moment adjusters hit edge cases in full rollout."
+            },
+            {
+              "label": "Show before-and-after minutes per claim for the same 8 adjusters, clause-citation accuracy and missed-exclusion rate on an audited sample, plus the top failure categories and fixes shipped",
+              "verdict": "best",
+              "feedback": "Pairs the customer's operational metric (minutes/claim) with audited safety precision and an honest error log—giving the VP real decision data."
+            },
+            {
+              "label": "Share public LLM benchmark tables and token-throughput charts",
+              "verdict": "wrong",
+              "feedback": "Public benchmarks say nothing about whether scanned repair invoices or policy exclusions worked for these adjusters."
+            },
+            {
+              "label": "Report system uptime and total number of API calls handled",
+              "verdict": "reasonable",
+              "feedback": "Shows stability, but infrastructure health alone doesn't prove adjuster backlog dropped safely."
+            }
+          ],
+          "principle": "Prove pilot value using paired baseline metrics, audited precision/recall on real outputs, and a candid error log."
+        }
+      ],
+      "debrief": {
+        "chain": [
+          "Discover by shadowing real operators and sampling 50 dirty production files",
+          "Cut a Week-1 slice targeting the biggest toil, with citations, human sign-off, and bad-input quarantine",
+          "Protect PII and guardrails with local redaction/VPC endpoints and a concrete trade-off matrix",
+          "Prove ROI with paired before/after handle time, audited error rates, and explicit next milestones"
+        ],
+        "strongAnswer": "On Day 1 I'd skip model debates and sit with two adjusters while sampling 50 real claims so I see the scanned PDFs and AS/400 lookups firsthand. Since cross-checking invoices against 80-page policies takes most of their time, Week 1 is a citation sidecar with adjuster sign-off and a manual quarantine lane for blurry scans. When asked to bypass PII redaction or human sign-off for a Friday demo, I'd hold the boundary—redacting PII locally or running inside their VPC—and lay out the eval threshold required before automating low-dollar claims. At Week 3, I'd report paired handle-time savings for the same adjusters alongside audited citation accuracy and the exact failure modes we fixed.",
+        "pitfalls": [
+          "Choosing vector databases or fine-tuning before observing the operator's real bottleneck",
+          "Skipping quarantine lanes for missing or unreadable customer inputs",
+          "Conceding PII redaction or eval gates under demo pressure"
+        ]
+      }
+    },
+    {
+      "id": "cards-recall",
+      "title": "Recall: Raft, search fusion, batching, and earlier numbers",
+      "summary": "Eight quick flashcards mixing today's consensus, DSA, and FDE cues with two key concepts from Editions 5 and 6.",
+      "estimatedMinutes": 4,
+      "tags": [
+        "pattern-recognition",
+        "coding-interviews",
+        "system-design-interviews",
+        "distributed-systems"
+      ],
+      "learningObjectives": [
+        "Recall consensus, search, and pattern cues without multiple-choice hints",
+        "Keep earlier KV-cache sizing and Bloom-filter guarantees warm"
+      ],
+      "sources": [],
+      "type": "cards",
+      "cards": [
+        {
+          "id": "raft-log-freshness",
+          "kind": "concept",
+          "front": "In Raft, why can't a candidate with a stale log win an election even if it asks first?",
+          "back": "Voters reject `RequestVote` if their own last log entry has a higher term, or the same term with a higher index. Because any two majorities overlap, a winner must intersect the prior commit majority and hold all committed entries."
+        },
+        {
+          "id": "raft-even-cluster-trap",
+          "kind": "tradeoff",
+          "front": "Why does a 4-node Raft cluster tolerate the same failures as a 3-node cluster?",
+          "back": "A strict majority of 4 is 3 nodes (`⌊4/2⌋ + 1`), so losing 2 nodes stalls both a 3-node and a 4-node cluster. Always size consensus groups in odd counts (3, 5, 7)."
+        },
+        {
+          "id": "cue-binary-search-answer",
+          "kind": "pattern",
+          "front": "\"Find the minimum capacity (or speed) such that all jobs finish in K windows\" with `n ≤ 10^5`. Which pattern?",
+          "back": "Binary search on the answer over `[max, sum]`, paired with an `O(n)` greedy feasibility check. It works because feasibility flips monotonically from false to true."
+        },
+        {
+          "id": "cue-backtracking-vs-dp",
+          "kind": "pattern",
+          "front": "`n ≤ 16` + \"return all valid configurations\" vs `n ≤ 10^4` + \"count the ways\". Which two patterns?",
+          "back": "Small `n` with \"return all\" signals backtracking (`O(2^n)` or `O(n!)`). Large `n` with \"count\" or \"optimize\" signals dynamic programming, because enumerating every answer is impossible."
+        },
+        {
+          "id": "hybrid-bm25-hnsw",
+          "kind": "concept",
+          "front": "Why pair BM25 lexical search with HNSW dense vectors, and why merge them with RRF?",
+          "back": "Dense vectors capture paraphrases while BM25 preserves exact error codes, SKUs, and IDs. Reciprocal Rank Fusion combines ranks directly without needing calibrated score scales."
+        },
+        {
+          "id": "fde-day-one-moves",
+          "kind": "question",
+          "front": "A VP asks for \"an AI copilot\" in a 3-week pilot. What are your first three moves on Day 1?",
+          "back": "Shadow real operators doing the work, inspect ~50 raw production inputs (including dirty or missing ones), and agree on the baseline metric that proves impact."
+        },
+        {
+          "id": "resurfaced-kv-size-ed6",
+          "kind": "number",
+          "front": "(Edition 6) Roughly how big is the FP16 KV cache for a 4,000-token prompt at ~128 KB/token—and what does 500 req/s mean?",
+          "back": "About 512 MB per 4k-token request, or ~256 GB/s aggregate transfer at 500 req/s without prefix reuse. That is why disaggregated serving relies on RDMA and prefix caching."
+        },
+        {
+          "id": "resurfaced-bloom-ed5",
+          "kind": "definition",
+          "front": "(Edition 5) Can a standard Bloom filter ever return a false negative, and why can't it delete a key?",
+          "back": "No—it has zero false negatives because every bit set on insert stays 1, though collisions cause false positives. Clearing bits on delete could corrupt shared bits belonging to other keys."
+        }
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "title": "Complexity Race",
+      "summary": "Pick the tighter Big-O bound across binary search, DP, and graph algorithms under the clock.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "algorithms",
+        "coding-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "complexity-race",
+      "rounds": 8
+    },
+    {
+      "id": "game-memory",
+      "title": "Memory Grid",
+      "summary": "Brief spatial recall drill to reset focus after systems and coding practice.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "memory",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "memory-grid",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Data quality contracts, schema evolution, and incremental lineage",
+      "track": "data-quality"
+    },
+    {
+      "when": "Later this week",
+      "topic": "LLM evaluation without ground truth: pairwise judges, rubric drift, and production regression gates",
+      "track": "ai-evaluation"
+    },
+    {
+      "when": "Later this week",
+      "topic": "GPU memory hierarchy, tensor parallelism vs pipeline parallelism, and NVLink vs InfiniBand",
+      "track": "gpu-computing"
+    }
+  ]
+}

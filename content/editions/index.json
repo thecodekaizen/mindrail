@@ -2,6 +2,203 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-08",
+      "editionNumber": 7,
+      "headline": "Agree on the log, fuse the search",
+      "theme": "Consensus, routing & provenance: keeping distributed logs, search indexes, and AI fleets aligned",
+      "tracks": [
+        "distributed-systems",
+        "data-engineering",
+        "vector-search",
+        "ai-engineering",
+        "dsa",
+        "security",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/08/edition.json",
+      "sections": [
+        {
+          "id": "raft-consensus",
+          "type": "concept",
+          "title": "Raft consensus: leader election, log replication, and split-brain safety",
+          "tags": [
+            "distributed-systems",
+            "system-design",
+            "databases",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "min-batch-capacity",
+          "type": "dsa",
+          "title": "Minimum batch capacity for ordered jobs",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "hybrid-vector-lexical-search",
+          "type": "system-design",
+          "title": "Design a hybrid vector + BM25 search engine for enterprise RAG",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "vector-search",
+            "rag",
+            "ai-platform",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "velox-linux-foundation-execution",
+          "type": "brief",
+          "title": "Velox joins the Linux Foundation: converging on shared vectorized execution",
+          "tags": [
+            "data-engineering",
+            "olap",
+            "distributed-processing",
+            "open-source",
+            "data-warehousing"
+          ]
+        },
+        {
+          "id": "rank-provenance-gap-training",
+          "type": "brief",
+          "title": "The rank-provenance gap: silent topology mismatches in distributed LLM training",
+          "tags": [
+            "distributed-systems",
+            "gpu-computing",
+            "ai-platform",
+            "ai-observability",
+            "networking"
+          ]
+        },
+        {
+          "id": "copilot-fusion-model-routing",
+          "type": "brief",
+          "title": "Per-turn model routing: choosing reasoning effort dynamically in coding agents",
+          "tags": [
+            "ai-agents",
+            "ai-platform",
+            "llm-systems",
+            "inference-optimization",
+            "ai-evaluation"
+          ]
+        },
+        {
+          "id": "radar-meta-asea-inference",
+          "type": "tech-radar",
+          "title": "ASEA: orchestrating ads inference fleet efficiency with AI agents",
+          "tags": [
+            "ai-agents",
+            "ai-platform",
+            "inference-optimization",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "radar-opensearch-15tb-logs",
+          "type": "tech-radar",
+          "title": "Sub-second log search: moving 15 TB off PostgreSQL to OpenSearch and Redis",
+          "tags": [
+            "databases",
+            "data-engineering",
+            "system-design",
+            "ai-observability"
+          ]
+        },
+        {
+          "id": "radar-hybrid-llm-state-cache",
+          "type": "tech-radar",
+          "title": "Slot-efficient recurrent state caching for hybrid LLM serving",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing"
+          ]
+        },
+        {
+          "id": "radar-ibm-iam-governance",
+          "type": "tech-radar",
+          "title": "Automating IAM access key governance across 200+ accounts",
+          "tags": [
+            "security",
+            "cloud",
+            "devops"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: ten DSA problems, constraints first",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition",
+            "algorithms"
+          ]
+        },
+        {
+          "id": "drill-design-blocks",
+          "type": "drill",
+          "title": "Pick the building block: six system bottlenecks",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "backend"
+          ]
+        },
+        {
+          "id": "scenario-fde-claims-copilot",
+          "type": "scenario",
+          "title": "\"We want an AI copilot for claims adjusters\" in three weeks",
+          "tags": [
+            "behavioral",
+            "ai-evaluation",
+            "ai-safety-guardrails",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: Raft, search fusion, batching, and earlier numbers",
+          "tags": [
+            "pattern-recognition",
+            "coding-interviews",
+            "system-design-interviews",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        }
+      ]
+    },
+    {
       "date": "2026-12-07",
       "editionNumber": 6,
       "headline": "Skip the columns, split the phases",
