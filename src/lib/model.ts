@@ -36,6 +36,7 @@ export const BookmarkSchema = z.object({ date: z.string(), sectionId: z.string()
 export const NoteSchema = z.object({ date: z.string(), sectionId: z.string(), title: z.string(), text: z.string(), at });
 export const GameRecordSchema = z.object({ plays: z.number(), best: z.number(), history: z.array(z.object({ score: z.number(), of: z.number(), at })) });
 export const ActivitySchema = z.object({ xp: z.number(), done: z.number() });
+export const ReviewStateSchema = z.object({ stage: z.number(), lastReviewed: z.string(), dueOn: z.string(), streak: z.number(), at: z.number().default(0) });
 export const CommuteSchema = z.object({ date: z.string(), step: z.number(), at });
 
 export type Progress = z.infer<typeof ProgressSchema>;
@@ -46,6 +47,7 @@ export type Bookmark = z.infer<typeof BookmarkSchema>;
 export type Note = z.infer<typeof NoteSchema>;
 export type GameRecord = z.infer<typeof GameRecordSchema>;
 export type Activity = z.infer<typeof ActivitySchema>;
+export type ReviewRecord = z.infer<typeof ReviewStateSchema>;
 export type CommuteResume = z.infer<typeof CommuteSchema>;
 
 export interface LocalData {
@@ -59,6 +61,7 @@ export interface LocalData {
   games: Record<string, GameRecord>;
   /** This device's daily counters; `remoteActivity` holds other synced devices'. */
   activity: Record<string, Activity>;
+  reviews: Record<string, ReviewRecord>;
   commute: CommuteResume | null;
   /** When prefs last changed here (0 = never), so sync can pick the newer copy. */
   prefsAt: number;
@@ -77,6 +80,7 @@ export const EMPTY_DATA: LocalData = {
   notes: {},
   games: {},
   activity: {},
+  reviews: {},
   commute: null,
   prefsAt: 0,
   tombstones: {},
@@ -101,6 +105,7 @@ export const BackupSchema = z.object({
     notes: z.record(z.string(), NoteSchema).default({}),
     games: z.record(z.string(), GameRecordSchema).default({}),
     activity: z.record(z.string(), ActivitySchema).default({}),
+    reviews: z.record(z.string(), ReviewStateSchema).default({}),
     commute: CommuteSchema.nullable().default(null),
     sync: z
       .object({

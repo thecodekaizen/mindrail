@@ -117,4 +117,39 @@ describe('local store', () => {
     lap.unmount();
     fresh.unmount();
   });
+
+  it('persists spaced-review outcomes across reload and backup import', async () => {
+    const kv = new MemoryKV();
+    const s1 = await mount(async () => kv);
+    await act(async () => {
+      s1.get().markDone(edition.date, concept);
+      s1.get().recordReview(edition.date, concept.id, true);
+    });
+    const key = `${edition.date}/${concept.id}`;
+    expect(s1.get().data.reviews[key]).toMatchObject({ stage: 0, streak: 1 });
+
+    await act(async () => {
+      s1.get().recordReview(edition.date, concept.id, true);
+    });
+    expect(s1.get().data.reviews[key]).toMatchObject({ stage: 1, streak: 2 });
+
+    const backup = JSON.parse(JSON.stringify(s1.get().exportBackup()));
+    s1.unmount();
+
+    const s2 = await mount(async () => kv);
+    expect(s2.get().data.reviews[key]).toMatchObject({ stage: 1, streak: 2 });
+
+    await act(async () => {
+      s2.get().recordReview(edition.date, concept.id, false);
+    });
+    expect(s2.get().data.reviews[key]).toMatchObject({ stage: 0, streak: 0 });
+    s2.unmount();
+
+    const imported = await mount(async () => new MemoryKV());
+    let res!: ReturnType<ReturnType<typeof useStore>['importBackup']>;
+    await act(async () => void (res = imported.get().importBackup(backup)));
+    expect(res.ok).toBe(true);
+    expect(imported.get().data.reviews[key]).toMatchObject({ stage: 1, streak: 2 });
+    imported.unmount();
+  });
 });

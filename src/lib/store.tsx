@@ -18,6 +18,7 @@ import {
   type Prefs,
 } from './model';
 import type { Section } from './schema';
+import { nextReviewState } from './review';
 import { docFromLocal, localFromDoc, mergeDocs, stable, sumActivity, type SyncDoc } from './sync/merge';
 
 type Status = 'loading' | 'ready';
@@ -36,6 +37,7 @@ interface StoreValue {
   toggleBookmark(date: string, section: Pick<Section, 'id' | 'type' | 'title'>): void;
   saveNote(date: string, section: Pick<Section, 'id' | 'title'>, text: string): void;
   recordGame(gameId: string, score: number, of: number): void;
+  recordReview(date: string, sectionId: string, correct: boolean): void;
   setCommute(resume: CommuteResume | null): void;
   exportBackup(): Backup;
   /** Combines a backup with this device's data; nothing here is lost. */
@@ -51,8 +53,8 @@ interface StoreValue {
 const StoreContext = createContext<StoreValue | null>(null);
 
 /** Collections whose in-memory shape is Record<key, value>. */
-type RecordCollection = 'progress' | 'quiz' | 'attempts' | 'decisions' | 'bookmarks' | 'notes' | 'games' | 'activity';
-const RECORD_COLLECTIONS: RecordCollection[] = ['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity'];
+type RecordCollection = 'progress' | 'quiz' | 'attempts' | 'decisions' | 'bookmarks' | 'notes' | 'games' | 'activity' | 'reviews';
+const RECORD_COLLECTIONS: RecordCollection[] = ['progress', 'quiz', 'attempts', 'decisions', 'bookmarks', 'notes', 'games', 'activity', 'reviews'];
 /** Sync bookkeeping kept in the `meta` store. */
 const META_KEYS = ['commute', 'prefsAt', 'tombstones', 'remoteActivity'] as const;
 
@@ -235,6 +237,11 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
           history: [...prev.history, { score, of, at: Date.now() }].slice(-30),
         });
       },
+      recordReview(date, sectionId, correct) {
+        const key = itemKey(date, sectionId);
+        const next = nextReviewState(dataRef.current.reviews[key], correct);
+        putRecord('reviews', key, { ...next, at: Date.now() });
+      },
       setCommute(resume) {
         const d = dataRef.current;
         const tombstones = resume ? d.tombstones : { ...d.tombstones, commute: Date.now() };
@@ -244,7 +251,7 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
       },
       exportBackup() {
         const doc = docFromLocal(dataRef.current, deviceIdRef.current);
-        const { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, commute, activity, remoteActivity } = dataRef.current;
+        const { prefs, progress, quiz, attempts, decisions, bookmarks, notes, games, reviews, commute, activity, remoteActivity } = dataRef.current;
         return {
           format: EXPORT_FORMAT,
           version: EXPORT_VERSION,
@@ -258,6 +265,7 @@ export function StoreProvider({ children, kvFactory = openKV }: { children: Reac
             bookmarks,
             notes,
             games,
+            reviews,
             commute,
             activity: sumActivity(activity, remoteActivity), // readable totals
             sync: { prefsAt: doc.prefsAt, tombstones: doc.tombstones, activity: doc.activity },

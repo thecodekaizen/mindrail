@@ -9,6 +9,7 @@ import { topicLabel } from '../../lib/topics';
 import { Icon } from '../../components/Icon';
 import { MastheadArt, Swash } from '../../components/MastheadArt';
 import { DoneTick, ForYou, MetaLine, StoryCard, WeekGrid, editionProgress } from '../../components/Cards';
+import { ReviewQueue } from '../../components/ReviewQueue';
 import { LoadError, Loading } from '../../components/States';
 import { Paragraphs } from '../../components/RichText';
 
@@ -304,6 +305,7 @@ export function TodayPage() {
               See my progress
             </Link>
           </div>
+          <ReviewQueue />
           {e.editorNote && (
             <div className="card">
               <div className="label" style={{ marginBottom: 6 }}>

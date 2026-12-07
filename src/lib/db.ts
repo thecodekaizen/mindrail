@@ -14,6 +14,7 @@ export const COLLECTIONS = [
   'notes',
   'games',
   'activity',
+  'reviews',
   'meta',
   'editions',
 ] as const;
@@ -30,7 +31,7 @@ export interface KV {
 }
 
 const DB_NAME = 'mindrail';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
