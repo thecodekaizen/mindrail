@@ -1,0 +1,1014 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 6,
+  "date": "2026-12-07",
+  "publishedAt": "2026-12-07T22:08:00+05:30",
+  "headline": "Skip the columns, split the phases",
+  "dek": "How columnar storage and predicate pushdown let OLAP engines scan a fraction of disk, how disaggregated prefill/decode serving prevents long prompts from stalling token streams, and how interval merging coalesces overlapping ranges.",
+  "theme": "Columnar layout, disaggregated serving & selective transfer: moving only the bytes that matter",
+  "editorNote": "Edition 5's Up Next promised columnar storage (Parquet/Arrow) with predicate pushdown and disaggregated prefill/decode serving with KV-cache transfer. Today's edition pairs both: separating data by column on disk or in memory, and separating LLM prefill from decode across GPU pools so neither stalls the other.",
+  "tracks": [
+    "data-engineering",
+    "olap",
+    "llm-inference",
+    "system-design",
+    "dsa",
+    "security",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "columnar-storage-predicate-pushdown",
+      "title": "Columnar storage and predicate pushdown in OLAP",
+      "summary": "Storing values column-by-column lets analytics engines read only queried fields and skip whole row groups using lightweight min/max zone maps.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-engineering",
+        "olap",
+        "data-warehousing",
+        "sql",
+        "databases"
+      ],
+      "learningObjectives": [
+        "Explain why row-oriented pages waste I/O and CPU cache bandwidth on wide analytical scans",
+        "Describe how Parquet row groups, column chunks, and min/max zone maps enable projection and predicate pushdown",
+        "Recognize why data clustering and compression determine how much I/O predicate pushdown actually skips"
+      ],
+      "sources": [],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Suppose an `orders` table has 80 columns and 500 million rows, and an analyst runs `SELECT SUM(amount) FROM orders WHERE country = 'IN' AND year = 2026`. In a traditional row-oriented database (like PostgreSQL's heap), all 80 attributes of each row sit side by side inside 8 KB pages. Even though the query needs only **3 columns**, the engine must pull **all 80 columns** from SSD or object storage into memory just to discard 77 of them.\n\n**Columnar storage** flips the physical layout. Formats like **Apache Parquet** (for disk and object storage) and **Apache Arrow** (for zero-copy in-memory analytics) store all values of `country` contiguously, all values of `year` contiguously, and all values of `amount` contiguously. That simple transpose unlocks two huge wins: **projection pushdown** (only fetch the 3 column chunks the query mentions) and far tighter **compression** (identical types and low-cardinality neighbors pack cleanly with dictionary encoding and run-length encoding)."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Row groups + zone maps = skipping without an index",
+          "text": "Parquet splits a table horizontally into **row groups** (typically tens of thousands to a million rows each) and vertically into **column chunks**. In the file footer, each column chunk records lightweight statistics—`min`, `max`, and `null_count` (**zone maps**). Before reading a single data byte, the query engine checks those stats and skips any row group whose `[min, max]` range cannot satisfy the `WHERE` predicate."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "How an OLAP engine combines footer metadata, predicate pushdown, and projection pushdown on a Parquet file.",
+            "actors": [
+              "Query Engine",
+              "Parquet Footer",
+              "Row Group 0",
+              "Row Group 1"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Read footer + zone maps",
+                "note": "Engine fetches schema, column offsets, and per-chunk min/max stats in one small read."
+              },
+              {
+                "from": 1,
+                "to": 0,
+                "label": "RG0 year=[2021..2024], RG1 year=[2025..2026]",
+                "note": "Predicate WHERE year = 2026 eliminates Row Group 0 immediately."
+              },
+              {
+                "from": 0,
+                "to": 2,
+                "label": "SKIP Row Group 0 (0 bytes read)",
+                "note": "Predicate pushdown prunes the entire row group without touching disk or S3."
+              },
+              {
+                "from": 0,
+                "to": 3,
+                "label": "GET chunks: year, country, amount",
+                "note": "Projection pushdown fetches only 3 of 80 columns in Row Group 1 via byte-range requests."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "On-disk vs in-memory columnar layouts"
+        },
+        {
+          "type": "comparison",
+          "caption": "Matching storage layout to workload",
+          "columns": [
+            "Layout",
+            "Storage unit",
+            "Strength",
+            "Weakness"
+          ],
+          "rows": [
+            [
+              "Row-oriented (PostgreSQL heap)",
+              "All columns of a row together",
+              "Fast single-row inserts, updates, and point lookups",
+              "Full-row I/O waste on wide analytical aggregations"
+            ],
+            [
+              "Disk columnar (Apache Parquet)",
+              "Row groups -> compressed column chunks -> pages",
+              "Minimal S3/disk bytes via projection + zone-map pruning + RLE/dictionary",
+              "Expensive in-place single-row updates; requires batch writes or copy-on-write"
+            ],
+            [
+              "In-memory columnar (Apache Arrow)",
+              "Fixed-width contiguous buffers + validity bitmaps",
+              "SIMD vectorization and zero-copy handoff across Python, DuckDB, and Spark",
+              "Uncompressed footprint; not designed as a durable file format"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "interface ColumnStats {\n  min: number;\n  max: number;\n}\n\ninterface RowGroupMeta {\n  id: string;\n  columns: Record<string, ColumnStats>;\n}\n\nexport function selectRowGroups(\n  rowGroups: RowGroupMeta[],\n  column: string,\n  target: number,\n): string[] {\n  return rowGroups\n    .filter((rg) => {\n      const stats = rg.columns[column];\n      return stats !== undefined && target >= stats.min && target <= stats.max;\n    })\n    .map((rg) => rg.id);\n}",
+          "caption": "Zone-map pruning evaluates a filter against each row group's min/max bounds before reading any column payload."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Predicate pushdown skips row groups effectively even if rows arrive in completely random order.",
+              "reality": "If every row group spans the full `[min, max]` range of a column (e.g. random UUIDs or unsorted timestamps), every row group overlaps the filter and none are skipped. Sorting or Z-ordering by common filter keys is what makes zone maps sharp."
+            },
+            {
+              "myth": "Columnar formats replace indexes for arbitrary single-row OLTP updates.",
+              "reality": "Modifying one row inside a compressed Parquet file requires rewriting an entire row group or emitting delete vectors (as in Iceberg/Delta). Columnar engines optimize batch appends and analytical scans, not high-frequency row mutations."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "col-q1",
+          "question": "A Parquet table has 60 columns and 100 row groups sorted by `event_date`. A query asks for `COUNT(*)` where `event_date = '2026-12-07'`. Which two optimizations work together to minimize object-storage reads?",
+          "options": [
+            "Projection pushdown (reading only `event_date`) and predicate pushdown (skipping row groups whose min/max `event_date` excludes 2026-12-07)",
+            "Full table scan followed by in-memory hash join",
+            "Write-ahead logging and ARIES undo recovery",
+            "B+Tree row-level locking on every page"
+          ],
+          "answer": 0,
+          "explanation": "Projection pushdown requests only the `event_date` column chunk instead of all 60 columns, while predicate pushdown uses the footer's min/max zone maps to skip the ~99 row groups that don't span 2026-12-07."
+        },
+        {
+          "type": "quiz",
+          "id": "col-q2",
+          "question": "Why does sorting a Parquet dataset by `tenant_id` before writing dramatically improve `WHERE tenant_id = 42` query latency?",
+          "options": [
+            "Sorting turns `tenant_id` into a B+Tree primary key stored in RAM",
+            "Sorting narrows each row group's `[min, max]` `tenant_id` interval so most row groups can be pruned, and improves dictionary/RLE compression",
+            "Sorting eliminates the need for a Parquet file footer",
+            "Sorting converts Parquet files into row-oriented heap pages"
+          ],
+          "answer": 1,
+          "explanation": "When data is clustered by `tenant_id`, each row group holds a tight range of tenant IDs—so min/max zone maps reject almost every non-matching row group, and repeated IDs compress into tiny run-length blocks."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Projection pushdown",
+              "definition": "Reading only the column chunks referenced by a query's SELECT, WHERE, and JOIN clauses instead of decoding every column in the file."
+            },
+            {
+              "term": "Predicate pushdown (zone-map pruning)",
+              "definition": "Evaluating filter conditions against per-row-group min/max statistics or dictionaries in the file metadata to skip non-matching chunks."
+            },
+            {
+              "term": "Row group",
+              "definition": "A horizontal partition of rows within a columnar file (such as Parquet), containing one contiguous column chunk per column."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merge-intervals",
+      "title": "Merge overlapping intervals",
+      "summary": "Sort closed intervals by start coordinate and coalesce overlapping or touching ranges in a single linear scan.",
+      "estimatedMinutes": 12,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "data-structures",
+        "coding-interviews"
+      ],
+      "learningObjectives": [
+        "Recognize why sorting intervals by start boundary guarantees all mergeable neighbors become adjacent",
+        "Handle nested intervals and touching endpoints (`[1,4]` and `[4,5]`) without losing coverage",
+        "Apply interval coalescing to real systems such as byte-range reads and zone-map pruning"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "Implement `mergeIntervals(intervals)` where each element of `intervals` is a two-element array `[start, end]` representing an inclusive range (`start ≤ end`).\n\nMerge all overlapping or touching intervals (for example `[1, 4]` and `[4, 5]` merge into `[1, 5]`) and return an array of the non-overlapping intervals sorted by `start` in ascending order.\n\nDo not mutate the input array or its inner arrays.",
+        "constraints": [
+          "0 ≤ intervals.length ≤ 10⁴",
+          "intervals[i].length === 2",
+          "0 ≤ intervals[i][0] ≤ intervals[i][1] ≤ 10⁴"
+        ],
+        "examples": [
+          {
+            "input": "intervals = [[1,3],[2,6],[8,10],[15,18]]",
+            "output": "[[1,6],[8,10],[15,18]]",
+            "explanation": "[1,3] and [2,6] overlap and merge into [1,6]."
+          },
+          {
+            "input": "intervals = [[1,4],[4,5]]",
+            "output": "[[1,5]]",
+            "explanation": "Intervals sharing endpoint 4 touch and merge into [1,5]."
+          },
+          {
+            "input": "intervals = [[4,7],[1,4],[2,3]]",
+            "output": "[[1,7]]",
+            "explanation": "After sorting by start, [1,4] absorbs [2,3] and merges with [4,7]."
+          }
+        ],
+        "patterns": [
+          "Sorting",
+          "Intervals",
+          "Greedy Scan"
+        ],
+        "hints": [
+          "Clone and sort intervals by `start` ascending (breaking ties by `end` ascending).",
+          "Keep a `merged` list initialized with the first interval.",
+          "For each next `[start, end]`, compare `start` against the last merged interval's `end` (`last[1]`).",
+          "If `start ≤ last[1]`, extend `last[1] = Math.max(last[1], end)`; otherwise push a new `[start, end]`."
+        ],
+        "functionName": "mergeIntervals",
+        "params": [
+          "intervals"
+        ],
+        "starterCode": "function mergeIntervals(intervals) {\n  // Your code here\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                [
+                  1,
+                  3
+                ],
+                [
+                  2,
+                  6
+                ],
+                [
+                  8,
+                  10
+                ],
+                [
+                  15,
+                  18
+                ]
+              ]
+            ],
+            "expected": [
+              [
+                1,
+                6
+              ],
+              [
+                8,
+                10
+              ],
+              [
+                15,
+                18
+              ]
+            ]
+          },
+          {
+            "args": [
+              [
+                [
+                  1,
+                  4
+                ],
+                [
+                  4,
+                  5
+                ]
+              ]
+            ],
+            "expected": [
+              [
+                1,
+                5
+              ]
+            ],
+            "label": "touching endpoints"
+          },
+          {
+            "args": [
+              [
+                [
+                  4,
+                  7
+                ],
+                [
+                  1,
+                  4
+                ],
+                [
+                  2,
+                  3
+                ]
+              ]
+            ],
+            "expected": [
+              [
+                1,
+                7
+              ]
+            ],
+            "label": "unsorted and nested intervals"
+          },
+          {
+            "args": [
+              [
+                [
+                  5,
+                  5
+                ]
+              ]
+            ],
+            "expected": [
+              [
+                5,
+                5
+              ]
+            ],
+            "label": "single zero-width interval"
+          },
+          {
+            "args": [
+              []
+            ],
+            "expected": [],
+            "label": "empty input"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Copy the `[start, end]` pairs so the input stays untouched, sort them by `start` ascending, and walk once from left to right. Maintain `merged` with the active combined range: if the current interval's `start <= last[1]`, expand `last[1]` to `Math.max(last[1], end)`; otherwise append `[start, end]` as a new disjoint interval.",
+        "code": "function mergeIntervals(intervals) {\n  if (intervals.length === 0) return [];\n  const sorted = intervals\n    .map(([start, end]) => [start, end])\n    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);\n\n  const merged = [sorted[0]];\n  for (let i = 1; i < sorted.length; i++) {\n    const [start, end] = sorted[i];\n    const last = merged[merged.length - 1];\n    if (start <= last[1]) {\n      last[1] = Math.max(last[1], end);\n    } else {\n      merged.push([start, end]);\n    }\n  }\n  return merged;\n}",
+        "time": "O(n log n) — dominated by sorting; the linear merge pass is O(n)",
+        "space": "O(n) — cloned sorted array and output list",
+        "alternatives": [
+          {
+            "name": "In-place sort + write pointer",
+            "time": "O(n log n)",
+            "space": "O(1) extra (excluding sort stack)",
+            "note": "Mutates the caller's array; only safe when ownership is guaranteed."
+          }
+        ],
+        "mistakes": [
+          "Writing `last[1] = end` instead of `Math.max(last[1], end)`, which shrinks the merged range when an interval like `[2, 3]` sits inside `[1, 10]`.",
+          "Using `start < last[1]` instead of `start <= last[1]`, missing touching intervals such as `[1, 4]` and `[4, 5]`.",
+          "Forgetting to guard `intervals.length === 0` before seeding `merged = [sorted[0]]`."
+        ]
+      }
+    },
+    {
+      "id": "disaggregated-llm-serving",
+      "title": "Design a disaggregated prefill/decode LLM serving cluster",
+      "summary": "Separate compute-bound prompt prefill from memory-bandwidth-bound token decode across dedicated GPU pools connected by fast KV-cache transfer.",
+      "estimatedMinutes": 15,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "llm-inference",
+        "model-serving",
+        "gpu-computing",
+        "inference-optimization",
+        "distributed-systems"
+      ],
+      "learningObjectives": [
+        "Explain why co-locating long prefills with active decodes causes inter-token latency (ITL) spikes",
+        "Design a two-pool architecture with prefix-aware routing and RDMA/NVLink KV-cache transfer",
+        "Handle prefill bursts, KV-transfer stalls, and decode-pool preemption without dropping active streams"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a multi-GPU LLM inference cluster serving interactive chat and coding agents with strict SLAs on both Time-to-First-Token (TTFT) and Inter-Token Latency (ITL / TPOT) under mixed prompt lengths (500 to 64k tokens).",
+        "functional": [
+          "Stream generated tokens over SSE/gRPC with independent TTFT and ITL SLOs",
+          "Run prompt prefill and autoregressive decode on separate, independently scaled GPU pools",
+          "Transfer computed KV-cache blocks (or reuse cached prefixes) from prefill workers to decode workers",
+          "Route follow-up agent turns to workers holding warm prefix KV blocks when available"
+        ],
+        "nonFunctional": [
+          "TTFT p95 ≤ 400 ms for 4k-token prompts; ITL p99 ≤ 35 ms during decode",
+          "Zero prefill-induced stalls on in-flight decode batches",
+          "Graceful degradation if KV-cache transfer links saturate or a worker fails mid-generation"
+        ],
+        "capacity": {
+          "writesPerDay": 43200000,
+          "readWriteRatio": 1,
+          "bytesPerRecord": 524288,
+          "retentionYears": 1,
+          "peakFactor": 3,
+          "note": "Assumptions: ~500 requests/s avg (~43.2M requests/day, ~1,500 req/s at 3× peak). Average prompt = 4,000 tokens; with GQA (8 KV heads, 128 head dim, 64 layers, FP16), KV size is ~128 KB/token -> ~512 MB KV per 4k-token request (~512 KB/token-block page if using 4-token blocks, or ~256 GB/s aggregate KV transfer at 500 req/s without prefix reuse; prefix caching cuts transferred bytes by 60–80%)."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Ingress & prefix-aware routing",
+            "description": "Gateway tokenizes requests, hashes prompt prefix blocks, and dispatches prefill to the least-loaded prefill worker."
+          },
+          {
+            "id": "scale",
+            "label": "Disaggregated prefill, KV transport & decode",
+            "description": "Prefill GPUs saturate tensor cores on the prompt, stream KV pages over RDMA/InfiniBand to a decode worker, and hand off token generation."
+          },
+          {
+            "id": "resilience",
+            "label": "Tiered KV store & backpressure",
+            "description": "A distributed KV index tracks prefix blocks across HBM/DRAM/NVMe tiers and sheds or splits oversized prefills before decode SLOs breach."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "API Client / Agent",
+            "kind": "client",
+            "stage": "core",
+            "x": 4,
+            "y": 50,
+            "responsibility": "Sends prompt completions and reads streamed SSE tokens.",
+            "details": [
+              "Supplies session or prefix hints for multi-turn agent conversations."
+            ]
+          },
+          {
+            "id": "router",
+            "label": "Prefix-Aware Router",
+            "kind": "edge",
+            "stage": "core",
+            "x": 26,
+            "y": 50,
+            "responsibility": "Computes prefix block hashes, selects prefill and decode workers, and opens the client stream.",
+            "details": [
+              "Skips prefill altogether on 100% prefix hits already resident on a decode node."
+            ]
+          },
+          {
+            "id": "prefill-pool",
+            "label": "Prefill GPU Pool",
+            "kind": "service",
+            "stage": "scale",
+            "x": 50,
+            "y": 24,
+            "responsibility": "Runs compute-bound parallel attention over uncached prompt suffixes and produces first token logits.",
+            "details": [
+              "Uses tensor parallelism optimized for high FLOP/s and chunked prefill to bound queue wait."
+            ]
+          },
+          {
+            "id": "kv-fabric",
+            "label": "RDMA KV Transport",
+            "kind": "queue",
+            "stage": "scale",
+            "x": 50,
+            "y": 74,
+            "responsibility": "Streams computed KV-cache pages layer-by-layer from prefill HBM to target decode HBM.",
+            "details": [
+              "Overlaps layer-k KV transfer with layer-(k+1) prefill computation to hide network latency."
+            ]
+          },
+          {
+            "id": "decode-pool",
+            "label": "Decode GPU Pool",
+            "kind": "worker",
+            "stage": "scale",
+            "x": 74,
+            "y": 50,
+            "responsibility": "Runs continuous batching + PagedAttention for autoregressive token steps at steady ITL.",
+            "details": [
+              "Never accepts raw long prefills, keeping per-step batch time predictable."
+            ]
+          },
+          {
+            "id": "kv-index",
+            "label": "Prefix Index & Tiered KV",
+            "kind": "cache",
+            "stage": "resilience",
+            "x": 94,
+            "y": 50,
+            "responsibility": "Tracks prefix block locations across GPU HBM, host DRAM, and NVMe SSD caches.",
+            "details": [
+              "Publishes block-eviction updates so the router avoids stale locality hints."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "router"
+          },
+          {
+            "from": "router",
+            "to": "prefill-pool"
+          },
+          {
+            "from": "prefill-pool",
+            "to": "kv-fabric"
+          },
+          {
+            "from": "kv-fabric",
+            "to": "decode-pool"
+          },
+          {
+            "from": "router",
+            "to": "decode-pool"
+          },
+          {
+            "from": "decode-pool",
+            "to": "kv-index"
+          },
+          {
+            "from": "router",
+            "to": "kv-index"
+          }
+        ],
+        "flows": [
+          {
+            "id": "disaggregated-request",
+            "label": "Cache-miss prefill -> decode handoff",
+            "steps": [
+              {
+                "from": "client",
+                "to": "router",
+                "label": "1. POST /v1/chat/completions (4k prompt)"
+              },
+              {
+                "from": "router",
+                "to": "kv-index",
+                "label": "2. Lookup longest matching prefix hash"
+              },
+              {
+                "from": "router",
+                "to": "prefill-pool",
+                "label": "3. Dispatch uncached suffix + target decode ID"
+              },
+              {
+                "from": "prefill-pool",
+                "to": "kv-fabric",
+                "label": "4. Pipeline layer KV blocks over RDMA"
+              },
+              {
+                "from": "kv-fabric",
+                "to": "decode-pool",
+                "label": "5. Admit request into continuous decode batch"
+              }
+            ]
+          },
+          {
+            "id": "prefix-hit-fast-path",
+            "label": "Warm prefix fast path",
+            "steps": [
+              {
+                "from": "router",
+                "to": "kv-index",
+                "label": "1. Match 3.5k-token system prefix on Decode-07"
+              },
+              {
+                "from": "router",
+                "to": "prefill-pool",
+                "label": "2. Prefill only 500 new tokens (or run inline on Decode-07)"
+              },
+              {
+                "from": "router",
+                "to": "decode-pool",
+                "label": "3. Pin request to Decode-07 and stream tokens"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "prefill-burst-queue",
+            "label": "64k-token prompt burst saturates prefill pool",
+            "affected": [
+              "router",
+              "prefill-pool"
+            ],
+            "impact": "TTFT spikes for short interactive requests, while active decode ITL remains unaffected.",
+            "mitigation": "Chunk long prefills into bounded slices (e.g. 2k tokens) and prioritize short-TTFT queues or spill late-layer prefill onto spare decode capacity."
+          },
+          {
+            "id": "decode-worker-loss",
+            "label": "Decode GPU fails mid-stream after KV transfer",
+            "affected": [
+              "decode-pool",
+              "kv-index",
+              "router"
+            ],
+            "impact": "In-flight token stream disconnects and its HBM KV pages are lost.",
+            "mitigation": "Router replays the prompt plus already-emitted tokens to a healthy prefill/decode pair (or restores shared prefix blocks from host DRAM/SSD)."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/v1/completions",
+            "description": "Accepts prompt tokens, sampling params, and optional session/prefix routing hint; returns SSE token stream."
+          },
+          {
+            "method": "POST",
+            "path": "/internal/kv/transfer",
+            "description": "Control-plane handshake reserving destination PagedAttention block IDs before RDMA write."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "kv_transfer_ticket",
+            "note": "Coordinated reservation ensuring decode HBM has free physical blocks before prefill transmits KV pages.",
+            "fields": [
+              {
+                "name": "request_id",
+                "type": "string",
+                "note": "unique request identifier"
+              },
+              {
+                "name": "prefix_hashes",
+                "type": "uint64[]",
+                "note": "content-addressed hashes of fixed-size token blocks"
+              },
+              {
+                "name": "decode_worker_id",
+                "type": "string",
+                "note": "target decode instance holding reserved block slots"
+              },
+              {
+                "name": "dst_block_ids",
+                "type": "uint32[]",
+                "note": "pre-allocated PagedAttention physical block indices"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "kv-transfer-mode",
+            "question": "How should computed KV-cache blocks move from the prefill pool to the decode pool?",
+            "options": [
+              {
+                "label": "Layer-wise pipelined RDMA transfer overlapped with prefill execution",
+                "verdict": "strong",
+                "feedback": "Hides network latency behind remaining transformer layers and keeps TTFT low without blocking the prefill GPU."
+              },
+              {
+                "label": "Serialize the entire KV tensor to object storage and download on decode",
+                "verdict": "weak",
+                "feedback": "Object-store round trips add hundreds of milliseconds to seconds per request, blowing the TTFT SLO."
+              },
+              {
+                "label": "Co-locate all prefill and decode on every GPU without disaggregation",
+                "verdict": "workable",
+                "feedback": "Eliminates KV transfer completely, but forces chunked-prefill tuning and still couples long-prompt bursts to decode ITL."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "East-west RDMA/InfiniBand fabric bandwidth when transferring uncached multi-hundred-MB KV caches on every request.",
+          "Decode HBM capacity exhaustion when slow clients or oversized batch concurrency pin too many KV blocks."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Dedicated prefill and decode GPU pools over unified co-located serving",
+            "pro": "Decouples TTFT from ITL and lets each pool use its ideal parallelism (higher tensor-parallel for prefill, larger batch/pipeline for decode)",
+            "con": "Requires fast RDMA interconnect and careful prefill:decode ratio autoscaling as prompt-to-output ratios shift"
+          },
+          {
+            "choice": "Prefix-aware sticky routing over pure round-robin dispatch",
+            "pro": "Turns repeat agent/system prompts into local HBM/DRAM hits, cutting both prefill FLOPs and KV transfer bytes",
+            "con": "Can skew load onto hot decode replicas if many sessions share the same popular system prompt"
+          }
+        ],
+        "interviewPoints": [
+          "Contrast compute-bound prefill with memory-bandwidth-bound decode, and show why co-locating them creates head-of-line ITL spikes.",
+          "Size the KV-cache transfer bandwidth from tokens/sec, layers, KV heads, and precision—and explain how prefix reuse slashes it.",
+          "Discuss when unified chunked prefill beats disaggregation (smaller clusters or non-RDMA Ethernet fabrics)."
+        ]
+      }
+    },
+    {
+      "id": "kv-cache-tiering-and-prefix-reuse",
+      "title": "Tiered KV-cache reuse: HBM, host DRAM, and NVMe SSD",
+      "summary": "Why agentic LLM workloads force KV caches out of scarce GPU HBM into DRAM and SSD tiers—and what traces must capture to simulate hit rates accurately.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Understand the memory-capacity wall created by multi-turn agent prefix reuse",
+        "Compare GPU HBM, host DRAM, and NVMe SSD tiers for KV-cache storage and retrieval",
+        "Identify the minimal metadata needed to replay prefix-sharing KV-cache traces"
+      ],
+      "sources": [
+        {
+          "title": "CENT$: Cost-Efficient Token Serving at Scale",
+          "url": "https://arxiv.org/abs/2612.07902",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        },
+        {
+          "title": "What a KV-Cache Trace Must Preserve for Replay",
+          "url": "https://arxiv.org/abs/2612.07778",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Multi-turn coding and tool-using agents repeatedly send prompts that share massive prefixes—system instructions, repository files, and prior tool outputs. Recomputing prefill for those prefixes wastes GPU tensor cores, so modern serving engines cache KV blocks across requests.\n\nThe bottleneck quickly shifts from **compute** to **memory capacity and power**. GPU HBM holds only active working sets; spilling idle prefixes to **host DRAM** keeps retrieval fast over PCIe/NVLink-C2C, while **NVMe SSD** tiers offer far cheaper terabyte capacity at higher I/O latency and host-CPU overhead. Two new arXiv cs.DC studies today highlight both sides of this engineering problem:"
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "**Tiered economics (CENT$):** Retaining large agentic contexts purely in DRAM drives up server memory and power costs, whereas naive SSD caching stalls on host-side I/O. Designing tiered KV placement requires balancing retrieval latency against the cost of simply recomputing short prefixes.",
+            "**Trace replay fidelity:** Evaluating eviction policies requires accurate workload traces. Researchers show that preserving just **one parent reference and one fresh-block count per request** is sufficient to reconstruct exact shared-prefix identity across KV-cache traces for reproducible policy replay."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "managed-kafka-consumers-vs-loops",
+      "title": "Managed Kafka consumers: trading poll loops for event-source mappings",
+      "summary": "What actually moves from application code to infrastructure when replacing self-managed Kafka poll loops with managed event-source mappings.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-engineering",
+        "event-streaming",
+        "stream-processing",
+        "data-pipelines",
+        "cloud"
+      ],
+      "learningObjectives": [
+        "Separate managed consumer mechanics (polling, partition claiming, checkpointing) from application responsibilities",
+        "Spot subtle failure modes around batching windows, partial-batch failures, and dead-letter queues"
+      ],
+      "sources": [
+        {
+          "title": "Retire your Kafka consumer loop with Amazon MSK and AWS Lambda",
+          "url": "https://aws.amazon.com/blogs/architecture/retire-your-kafka-consumer-loop-with-amazon-msk-and-aws-lambda",
+          "publisher": "AWS Architecture Blog",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Writing a Kafka consumer looks deceptively simple—until production demands rebalance handling, heartbeat tuning, backpressure pauses, retry backoff, and dead-letter routing. An AWS Architecture Blog guide published today walks through replacing a custom consumer loop with **Amazon MSK + AWS Lambda event source mapping (ESM)**.\n\nMoving to a managed poller shifts partition leasing, offset commits, batch assembly, and dead-letter routing into configuration rather than service code. Yet **you still own correctness**:"
+        },
+        {
+          "type": "list",
+          "style": "bullet",
+          "items": [
+            "**Idempotent processing:** At-least-once delivery means any handler crash or rebalance can replay an uncommitted batch; downstream writes must tolerate duplicates.",
+            "**Partial-batch failure handling:** Returning a blanket error retries the entire batch—potentially starving healthy records behind one poison-pill message unless per-record failure reporting and DLQs are configured.",
+            "**Concurrency vs ordering:** Scaling consumers independently per partition preserves per-key order only up to partition count; fanning out within a partition breaks strict sequence guarantees."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pii-firewall-pattern-for-llms",
+      "title": "The PII firewall pattern: keeping sensitive data inside regional boundaries",
+      "summary": "How an edge tokenization gateway strips and restores PII locally so teams can call frontier models in other regions without exposing raw customer data.",
+      "estimatedMinutes": 4,
+      "difficulty": "intermediate",
+      "tags": [
+        "ai-safety-guardrails",
+        "ai-platform",
+        "security",
+        "cloud",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Understand the tokenize-forward-detokenize architecture for cross-region LLM inference",
+        "Recognize the latency and state-management trade-offs of inline PII vaults"
+      ],
+      "sources": [
+        {
+          "title": "The Istanbul Bridge Pattern: AWS Local Zones as a PII firewall for generative AI",
+          "url": "https://aws.amazon.com/blogs/architecture/the-istanbul-bridge-pattern-aws-local-zones-as-a-pii-firewall-for-generative-ai",
+          "publisher": "AWS Architecture Blog",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Data-residency laws often require personally identifiable information (PII) to stay inside a country's borders, even when frontier foundation models are hosted only in distant cloud regions. Today's AWS Architecture Blog describes the **Istanbul Bridge Pattern**: placing an in-country **PII firewall** in an AWS Local Zone in front of a remote Amazon Bedrock endpoint.\n\nIncoming prompts hit the local zone first, where an inline detector identifies PII entities, replaces them with opaque tokens (such as `<PERSON_1>`), and stores the token-to-value mapping in a local encrypted vault. Only the **sanitized payload** crosses AWS PrivateLink to the remote LLM region; when the model responds, the local zone detokenizes the placeholders back into real values before returning to the caller. It is a clean blueprint for AI platform teams balancing model availability with strict compliance—at the cost of an extra inline NER/tokenization hop and short-lived mapping state."
+        }
+      ]
+    },
+    {
+      "id": "radar-depthpivot-pd",
+      "title": "DepthPivot: Moving the prefill-decode boundary in LLM serving",
+      "summary": "Proposes splitting LLM prefill across layers so overloaded prefill GPUs can hand off remaining prompt layers to spare capacity on decode GPUs.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "llm-inference",
+        "model-serving",
+        "inference-optimization",
+        "gpu-computing"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "DepthPivot: Moving the Prefill-Decode Boundary in LLM Serving",
+          "url": "https://arxiv.org/abs/2612.07221",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Static prefill-decode disaggregation fixes the handoff at the final transformer layer, causing prefill GPUs to queue under prompt bursts while decode GPUs sit with spare compute.",
+      "takeaways": [
+        "Shifts the prefill-decode boundary earlier in the layer stack dynamically under bursty traffic.",
+        "Lets underutilized decode GPUs absorb tail prompt layers instead of letting prefill queues spike TTFT.",
+        "Directly extends the classic two-pool disaggregation design explored in today's system-design lab."
+      ],
+      "relatedConcepts": [
+        "Prefill-decode disaggregation",
+        "TTFT",
+        "Elastic GPU pooling"
+      ]
+    },
+    {
+      "id": "radar-vector-joins-gpu-sql",
+      "title": "Vector joins in a GPU SQL engine",
+      "summary": "Examines executing full column-to-column vector similarity joins inside a GPU-accelerated SQL engine for deduplication and entity resolution.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "sql",
+        "olap",
+        "vector-search",
+        "gpu-computing",
+        "data-engineering"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Vector Joins in a GPU SQL Engine",
+          "url": "https://arxiv.org/abs/2612.06699",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Most vector stores optimize single-query lookups, whereas data-engineering jobs like semantic deduplication and entity resolution need bulk vector-column joins inside SQL pipelines.",
+      "takeaways": [
+        "Treats embeddings as a native SQL column type for relational + similarity joins.",
+        "Targets offline batch workloads (deduplication, entity matching, recommendations) rather than single-query RAG.",
+        "Bridges columnar GPU SQL execution with high-dimensional similarity search."
+      ],
+      "relatedConcepts": [
+        "Vector joins",
+        "GPU SQL engines",
+        "Entity resolution"
+      ]
+    },
+    {
+      "id": "radar-hypopg-146",
+      "title": "HypoPG 1.4.6 released for PostgreSQL hypothetical indexes",
+      "summary": "Updates the zero-storage PostgreSQL extension that lets engineers test query plans against virtual indexes before building them on production tables.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "databases",
+        "sql",
+        "data-engineering"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "HypoPG 1.4.6 is out!",
+          "url": "https://postgresql.org/about/news/hypopg-146-is-out-3472",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Building a speculative index on a multi-terabyte table locks or burns I/O; HypoPG lets the Postgres planner simulate index usage via EXPLAIN without writing index pages.",
+      "takeaways": [
+        "Clears all hypothetical indexes automatically during `DISCARD ALL` (important for pooled connections).",
+        "Fixes a use-after-close bug in hypothetical index size estimation.",
+        "Compatible with PostgreSQL 9.2 and newer for safe index validation."
+      ],
+      "relatedConcepts": [
+        "PostgreSQL",
+        "EXPLAIN",
+        "Query optimization"
+      ]
+    },
+    {
+      "id": "radar-openssh-composite-mldsa",
+      "title": "OpenSSH adds composite ML-DSA 87 / ECDSA P-384 support",
+      "summary": "Upstream OpenSSH commit adds a composite post-quantum + classical signature option pairing ML-DSA-87 with ECDSA P-384.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "security",
+        "networking",
+        "open-source"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "OpenSSH adds support for composite ML-DSA 87 / ECDSA p384",
+          "url": "https://github.com/openssh/openssh-portable/commit/fc6f265302adcbf88c5b4273e9cc9f4e5f81ab94",
+          "publisher": "Hacker News (300+ points)",
+          "publishedAt": "2026-12-06"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Following last week's hybrid TLS key-exchange discussions, composite signatures bring belt-and-suspenders post-quantum protection to SSH authentication.",
+      "takeaways": [
+        "Combines NIST-standardized lattice signatures (ML-DSA-87) with classical ECDSA P-384.",
+        "Ensures authentication holds as long as at least one of the two primitives remains unbroken.",
+        "Reflects rapid upstream adoption across core internet access tools."
+      ],
+      "relatedConcepts": [
+        "ML-DSA",
+        "Hybrid cryptography",
+        "OpenSSH"
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "title": "Complexity Race",
+      "summary": "Spot the tighter Big-O bound across common algorithms and data structures.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "algorithms",
+        "coding-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "complexity-race",
+      "rounds": 8
+    },
+    {
+      "id": "game-pattern",
+      "title": "Pattern Lock",
+      "summary": "Deduce the missing rule in short numerical and bit-level sequences.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "logic",
+        "mathematics",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "pattern-lock",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Raft consensus: leader election, log replication, and split-brain safety",
+      "track": "distributed-systems"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Hybrid vector + lexical search: HNSW graphs, quantization, and BM25 fusion",
+      "track": "vector-search"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Data quality contracts, schema evolution, and incremental lineage",
+      "track": "data-quality"
+    }
+  ]
+}

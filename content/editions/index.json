@@ -2,6 +2,162 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-07",
+      "editionNumber": 6,
+      "headline": "Skip the columns, split the phases",
+      "theme": "Columnar layout, disaggregated serving & selective transfer: moving only the bytes that matter",
+      "tracks": [
+        "data-engineering",
+        "olap",
+        "llm-inference",
+        "system-design",
+        "dsa",
+        "security",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/07/edition.json",
+      "sections": [
+        {
+          "id": "columnar-storage-predicate-pushdown",
+          "type": "concept",
+          "title": "Columnar storage and predicate pushdown in OLAP",
+          "tags": [
+            "data-engineering",
+            "olap",
+            "data-warehousing",
+            "sql",
+            "databases"
+          ]
+        },
+        {
+          "id": "merge-intervals",
+          "type": "dsa",
+          "title": "Merge overlapping intervals",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "data-structures",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "disaggregated-llm-serving",
+          "type": "system-design",
+          "title": "Design a disaggregated prefill/decode LLM serving cluster",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "llm-inference",
+            "model-serving",
+            "gpu-computing",
+            "inference-optimization",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "kv-cache-tiering-and-prefix-reuse",
+          "type": "brief",
+          "title": "Tiered KV-cache reuse: HBM, host DRAM, and NVMe SSD",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "gpu-computing",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "managed-kafka-consumers-vs-loops",
+          "type": "brief",
+          "title": "Managed Kafka consumers: trading poll loops for event-source mappings",
+          "tags": [
+            "data-engineering",
+            "event-streaming",
+            "stream-processing",
+            "data-pipelines",
+            "cloud"
+          ]
+        },
+        {
+          "id": "pii-firewall-pattern-for-llms",
+          "type": "brief",
+          "title": "The PII firewall pattern: keeping sensitive data inside regional boundaries",
+          "tags": [
+            "ai-safety-guardrails",
+            "ai-platform",
+            "security",
+            "cloud",
+            "ai-engineering"
+          ]
+        },
+        {
+          "id": "radar-depthpivot-pd",
+          "type": "tech-radar",
+          "title": "DepthPivot: Moving the prefill-decode boundary in LLM serving",
+          "tags": [
+            "llm-inference",
+            "model-serving",
+            "inference-optimization",
+            "gpu-computing"
+          ]
+        },
+        {
+          "id": "radar-vector-joins-gpu-sql",
+          "type": "tech-radar",
+          "title": "Vector joins in a GPU SQL engine",
+          "tags": [
+            "sql",
+            "olap",
+            "vector-search",
+            "gpu-computing",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "radar-hypopg-146",
+          "type": "tech-radar",
+          "title": "HypoPG 1.4.6 released for PostgreSQL hypothetical indexes",
+          "tags": [
+            "databases",
+            "sql",
+            "data-engineering"
+          ]
+        },
+        {
+          "id": "radar-openssh-composite-mldsa",
+          "type": "tech-radar",
+          "title": "OpenSSH adds composite ML-DSA 87 / ECDSA P-384 support",
+          "tags": [
+            "security",
+            "networking",
+            "open-source"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-06",
       "editionNumber": 5,
       "headline": "Skip the miss, verify the draft",
