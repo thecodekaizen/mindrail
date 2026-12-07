@@ -1,25 +1,24 @@
 # HANDOFF: MINDRAIL
 
-## State (2026-12-01): live at https://mindrail-pi.vercel.app (commit 14583f8)
+## State (2026-12-08): live at https://mindrail-pi.vercel.app
 - React 19 + TS 7 + Vite 8, static. Edition contract: `src/lib/schema.ts`. Docs: `docs/*.md`.
-- Sample edition No. 1 (hashing theme) is complete. 39 tests pass; typecheck, validate and build are clean.
-- Browser QA on the production build:
-  - Onboarding, Today, the DSA runner (1/8, then 8/8), the visualizer ("abba" stale case) and the lab (trace, failure, decisions) all work.
-  - The hash ring works, and all 17 routes have no overflow at 500px.
-  - An offline deep-link reload works. Commute Mode (5 steps), all 4 games and dark mode checked too.
-- Pipeline dry run in a scratch copy: happy path, idempotent re-run and broken-candidate give-up all pass.
+- Editions 1–6 published by the Orca/Antigravity run (05:30 IST, `automation/ORCA_DAILY.md`); none on 2026-12-04.
+- Interview practice added: section types `drill` (name the pattern; cue + trap), `scenario` (evidence → best next move → principle → debrief), `cards`. Page `/practice/:date/:id`, "Interview reps" on Today, drill items ride in the commute check step, finished items enter the 1/3/7/21 review queue.
+- From 2026-12-08 the validator requires a `dsa-patterns` drill (≥ 5 distinct patterns), a scenario and a deck. The brief prints practice coverage (`scripts/practice-coverage.ts`): weekday scenario domain, least-recently-drilled patterns.
+- Editor references: `automation/samples/interview-sections.json`, `automation/curriculum/INTERVIEW_PLAYBOOK.md` (Antigravity research, cited).
+- 67 tests pass; typecheck, validate and build are clean.
 
 ## Not yet done
-- Sync relay needs storage: Vercel → Storage → Upstash Redis → connect to `mindrail` (sets `KV_REST_API_URL/TOKEN`), then redeploy. Until then Settings says sync isn't available.
-- Orca automation `3c418704` (Antigravity, 05:30 IST, follows `automation/ORCA_DAILY.md`) has never produced a real edition; first scheduled run is 2026-12-02. Vercel auto-deploys `main`; the `*-vishnu-sharmas-projects-*` URLs are behind Vercel Authentication.
-- Commits are SSH-signed. Scheduled runs need a signing agent that doesn't prompt; `publish-edition` times out after 2 minutes otherwise.
-- Not checked yet: Safari/iOS.
+- Sync relay needs storage: Vercel → Storage → Upstash Redis → connect to `mindrail`, then redeploy.
+- Commits are SSH-signed. Scheduled runs need a signing agent that doesn't prompt.
+- Not checked yet: Safari/iOS. The Antigravity browser audit of the live site failed (shell denied); redo it.
 
 ## Decisions
-- Sync: no accounts. A 16-word code with an E2E-encrypted blob on Upstash; the merge is a join, and activity is counted per device.
-- Calm gamification (no streaks), per DESIGN.md. Radar sample items are "Classic", with `publishedAt: null`.
-- Custom SVG instead of PixiJS, D3 or React Flow. Textarea editor instead of CodeMirror.
-- The Karger paper is linked via doi.org. ACM blocks bots (403), so link checks report it as WARN.
+- Sync: no accounts. A 16-word code with an E2E-encrypted blob on Upstash; the merge is a join.
+- Calm gamification (no streaks). Drill timing is shown as information, never as a countdown.
+- Practice answers stay local (quiz store, `<sectionId>--<partId>`); coverage is computed from published content only.
+- Pattern ids are a closed list (`src/lib/patterns.ts`) so coverage is countable; other domains use free ids.
+- Custom SVG instead of chart libraries. Textarea editor instead of CodeMirror.
 
 ## Next bounded challenge (user)
-Spaced-review scheduler: a pure `dueForReview(data, today)` in `src/lib/review.ts`, with tests pinning the intervals (1/3/7/21 days, reset on a wrong recall).
+Weak patterns: a pure `weakPatterns(data, editions)` that joins local drill answers (`quiz["<date>/<sectionId>--<itemId>"]`) to each item's `pattern`, returns accuracy per pattern (min 3 attempts), and powers "Your weakest patterns" on Progress. Tests: a pattern with 1/4 right ranks above 3/3; unknown sections are ignored.

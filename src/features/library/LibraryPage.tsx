@@ -11,7 +11,7 @@ import type { SectionType } from '../../lib/schema';
 import { Icon } from '../../components/Icon';
 import { Loading } from '../../components/States';
 
-const TYPES: SectionType[] = ['concept', 'dsa', 'system-design', 'brief', 'tech-radar', 'game'];
+const TYPES: SectionType[] = ['concept', 'dsa', 'system-design', 'drill', 'scenario', 'cards', 'brief', 'tech-radar', 'game'];
 
 export function LibraryPage() {
   const { index } = useEditions();

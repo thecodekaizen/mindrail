@@ -56,8 +56,12 @@ SCHEMA=content/schemas/edition.schema.json
 SAMPLE=$LATEST
 INDEX=content/editions/index.json
 CANDIDATES=$RUN/candidates.json
+PRACTICE_SAMPLE=automation/samples/interview-sections.json
+PLAYBOOK=automation/curriculum/INTERVIEW_PLAYBOOK.md
 OUTPUT=$OUT
+
 MSG
+  npx tsx scripts/practice-coverage.ts --date "$DATE"
   if [ -n "${1:-}" ]; then printf '\n## Validator errors from the previous attempt (fix these)\n%s\n' "$1"; fi
 }
 

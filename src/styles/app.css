@@ -1831,3 +1831,119 @@ tr:last-child td {
     margin-top: 14px;
   }
 }
+
+/* ---------- interview practice (drill, scenario, cards) ---------- */
+.drill,
+.scenario-step,
+.flashcard,
+.practice-summary {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  padding: 18px;
+}
+.drill-prompt {
+  font-weight: 650;
+  font-size: 17px;
+  line-height: 1.45;
+  margin: 8px 0 14px;
+}
+.cue {
+  margin: 10px 0 0;
+  color: var(--ink);
+}
+.cue .label {
+  margin-right: 6px;
+}
+.cue-list {
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.practice-score {
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 700;
+  margin: 4px 0 10px;
+}
+.score-dots {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.score-dots span {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--rule);
+}
+.score-dots span.on {
+  background: var(--ink);
+}
+.scenario-setup {
+  border-left: 3px solid var(--accent);
+  padding-left: 14px;
+}
+.scenario-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 14px;
+}
+.evidence {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-btn);
+  background: var(--blue-soft);
+  color: var(--ink);
+}
+.quiz-option.verdict-best {
+  border-color: var(--good);
+  background: var(--good-soft);
+}
+.quiz-option.verdict-reasonable {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.quiz-option.verdict-premature {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.quiz-option.verdict-wrong {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.quiz-option[class*='verdict-']:disabled {
+  opacity: 1;
+  color: var(--ink);
+}
+.verdict-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+.chain {
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+.flashcard {
+  display: grid;
+  gap: 14px;
+}
+.flashcard-front {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+}
+.flashcard-back {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  color: var(--ink-2);
+}

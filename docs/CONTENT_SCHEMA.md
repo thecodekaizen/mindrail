@@ -29,6 +29,11 @@ Common fields: `id` (kebab-case, unique), `title`, `summary`, `estimatedMinutes`
 | `system-design` | `lab` {prompt, functional, nonFunctional, capacity, stages, nodes (x/y 0–100, stage), edges, flows, failures, api, dataModel, decisions (verdict strong/workable/weak), bottlenecks, tradeoffs, interviewPoints} |
 | `tech-radar` | `label` new/classic, `whyItMatters`, `takeaways`, `relatedConcepts`, at least 1 source |
 | `game` | `gameId` (complexity-race, binary-sprint, memory-grid, pattern-lock), `rounds` |
+| `drill` | `domain`, `instructions`, `items[5–15]` {id, prompt, options[2–5], answer, `pattern`, `signal` (the cue), `trap?` (the look-alike), explanation}. For `dsa-patterns` and `system-design`, `pattern` must be an id from `src/lib/patterns.ts` |
+| `scenario` | `domain`, `role?`, `setup`, `steps[2–6]` {id, situation (new evidence), question, options (verdict best/reasonable/premature/wrong, exactly one best), principle}, `debrief` {chain, strongAnswer, pitfalls} |
+| `cards` | `cards[4–15]` {id, kind (pattern/concept/number/tradeoff/definition/question), front, back} |
+
+Practice domains: dsa-patterns, system-design, machine-coding, networking, cs-fundamentals, applied-ai, ai-infrastructure, debugging, fde-customer, behavioral. Answers to drill items, scenario steps and cards are stored like quiz answers under `<sectionId>--<partId>`. From 2026-12-08 every edition needs a `dsa-patterns` drill (at least 5 distinct patterns), a `scenario` and a `cards` deck (`scripts/lib/repo.ts`, `interviewMixChecks`). Reference sections: `automation/samples/interview-sections.json`.
 
 ## Blocks
 

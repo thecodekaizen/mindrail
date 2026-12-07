@@ -107,6 +107,23 @@ export function editorialChecks(edition: Edition, where: string, report: Report,
   }
   if (edition.publishedAt.slice(0, 10) !== edition.date && Math.abs(Date.parse(edition.publishedAt) - Date.parse(edition.date)) > 36 * 3600e3)
     report.warnings.push(`${where}: publishedAt is far from the edition date`);
+  if (edition.date >= INTERVIEW_MIX_FROM) interviewMixChecks(edition, where, report);
+}
+
+/** Editions from this date on must carry the interview-practice mix; earlier ones predate the format. */
+export const INTERVIEW_MIX_FROM = '2026-12-08';
+const MIN_DISTINCT_DSA_PATTERNS = 5;
+
+function interviewMixChecks(edition: Edition, where: string, report: Report) {
+  const dsaDrill = edition.sections.find((s) => s.type === 'drill' && s.domain === 'dsa-patterns');
+  if (!dsaDrill) report.errors.push(`${where}: needs a "drill" section with domain "dsa-patterns"`);
+  else if (dsaDrill.type === 'drill') {
+    const distinct = new Set(dsaDrill.items.map((it) => it.pattern)).size;
+    // Interleaving is the point: a drill of one pattern trains execution, not recognition.
+    if (distinct < MIN_DISTINCT_DSA_PATTERNS) report.errors.push(`${where} ${dsaDrill.id}: only ${distinct} distinct patterns; mix at least ${MIN_DISTINCT_DSA_PATTERNS}`);
+  }
+  if (!edition.sections.some((s) => s.type === 'scenario')) report.errors.push(`${where}: needs a "scenario" section`);
+  if (!edition.sections.some((s) => s.type === 'cards')) report.errors.push(`${where}: needs a "cards" section`);
 }
 
 export function validateEditionValue(raw: unknown, where: string, report: Report): Edition | null {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PATTERN_IDS } from './patterns';
 
 /**
  * The edition contract between the content pipeline and the frontend.
@@ -244,12 +245,104 @@ export const GameSectionSchema = z.strictObject({
   rounds: z.number().int().min(3).max(20).default(8),
 });
 
+// ---------- interview practice ----------
+
+export const PRACTICE_DOMAINS = [
+  'dsa-patterns',
+  'system-design',
+  'machine-coding',
+  'networking',
+  'cs-fundamentals',
+  'applied-ai',
+  'ai-infrastructure',
+  'debugging',
+  'fde-customer',
+  'behavioral',
+] as const;
+const practiceDomain = z.enum(PRACTICE_DOMAINS);
+
+/** Recognition reps: read a short prompt, name the pattern, see the cue that should have given it away. */
+export const DrillSectionSchema = z.strictObject({
+  ...sectionBase,
+  type: z.literal('drill'),
+  domain: practiceDomain,
+  instructions: z.string(),
+  items: z
+    .array(
+      z
+        .strictObject({
+          id,
+          prompt: z.string().min(20),
+          options: z.array(z.string()).min(2).max(5),
+          answer: z.number().int().min(0),
+          /** Canonical id of the right answer (src/lib/patterns.ts for dsa-patterns and system-design). */
+          pattern: id,
+          /** The words or constraints in the prompt that point to the answer. */
+          signal: z.string().min(5),
+          /** The tempting wrong answer and how to tell them apart. */
+          trap: z.string().optional(),
+          explanation: z.string(),
+        })
+        .refine((it) => it.answer < it.options.length, 'drill answer index out of range'),
+    )
+    .min(5)
+    .max(15),
+});
+
+/** First-principles reasoning: each step reveals evidence and asks what to do next. Exactly one option per step is "best". */
+export const ScenarioSectionSchema = z.strictObject({
+  ...sectionBase,
+  type: z.literal('scenario'),
+  domain: practiceDomain,
+  role: z.string().optional(),
+  setup: z.string(),
+  steps: z
+    .array(
+      z.strictObject({
+        id,
+        situation: z.string(),
+        question: z.string(),
+        options: z
+          .array(z.strictObject({ label: z.string(), verdict: z.enum(['best', 'reasonable', 'premature', 'wrong']), feedback: z.string() }))
+          .min(2)
+          .max(5),
+        principle: z.string(),
+      }),
+    )
+    .min(2)
+    .max(6),
+  debrief: z.strictObject({
+    chain: z.array(z.string()).min(2),
+    strongAnswer: z.string(),
+    pitfalls: z.array(z.string()).default([]),
+  }),
+});
+
+export const CardsSectionSchema = z.strictObject({
+  ...sectionBase,
+  type: z.literal('cards'),
+  cards: z
+    .array(
+      z.strictObject({
+        id,
+        kind: z.enum(['pattern', 'concept', 'number', 'tradeoff', 'definition', 'question']),
+        front: z.string(),
+        back: z.string(),
+      }),
+    )
+    .min(4)
+    .max(15),
+});
+
 export const SectionSchema = z.discriminatedUnion('type', [
   ArticleSectionSchema,
   DsaSectionSchema,
   SystemDesignSectionSchema,
   RadarSectionSchema,
   GameSectionSchema,
+  DrillSectionSchema,
+  ScenarioSectionSchema,
+  CardsSectionSchema,
 ]);
 
 export const EditionSchema = z
@@ -285,6 +378,26 @@ export const EditionSchema = z
         s.lab.flows.forEach((f, j) => f.steps.forEach((st, k) => (check(st.from, ['flows', j, k]), check(st.to, ['flows', j, k]))));
         s.lab.failures.forEach((f, j) => f.affected.forEach((a) => check(a, ['failures', j])));
       }
+      const unique = (ids: string[], what: string) => {
+        const dup = ids.find((x, k) => ids.indexOf(x) !== k);
+        if (dup) ctx.addIssue({ code: 'custom', message: `duplicate ${what} id "${dup}"`, path: ['sections', i] });
+      };
+      if (s.type === 'drill') {
+        unique(s.items.map((it) => it.id), 'drill item');
+        if (s.domain === 'dsa-patterns' || s.domain === 'system-design') {
+          s.items.forEach((it, j) => {
+            if (!PATTERN_IDS.has(it.pattern)) ctx.addIssue({ code: 'custom', message: `unknown pattern "${it.pattern}" (see src/lib/patterns.ts)`, path: ['sections', i, 'items', j, 'pattern'] });
+          });
+        }
+      }
+      if (s.type === 'scenario') {
+        unique(s.steps.map((st) => st.id), 'scenario step');
+        s.steps.forEach((st, j) => {
+          const best = st.options.filter((o) => o.verdict === 'best').length;
+          if (best !== 1) ctx.addIssue({ code: 'custom', message: `step needs exactly one "best" option, found ${best}`, path: ['sections', i, 'steps', j] });
+        });
+      }
+      if (s.type === 'cards') unique(s.cards.map((c) => c.id), 'card');
     });
   });
 
@@ -319,6 +432,10 @@ export type DsaSection = z.infer<typeof DsaSectionSchema>;
 export type SystemDesignSection = z.infer<typeof SystemDesignSectionSchema>;
 export type RadarSection = z.infer<typeof RadarSectionSchema>;
 export type GameSection = z.infer<typeof GameSectionSchema>;
+export type DrillSection = z.infer<typeof DrillSectionSchema>;
+export type ScenarioSection = z.infer<typeof ScenarioSectionSchema>;
+export type CardsSection = z.infer<typeof CardsSectionSchema>;
+export type PracticeDomain = (typeof PRACTICE_DOMAINS)[number];
 export type GameId = z.infer<typeof GameIdSchema>;
 export type Section = z.infer<typeof SectionSchema>;
 export type SectionType = Section['type'];

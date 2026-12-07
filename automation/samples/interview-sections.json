@@ -1,0 +1,284 @@
+{
+  "note": "Reference sections for the interview-practice formats (drill, scenario, cards). Match their depth, honesty and tone; write new items every day. Scenario premises (numbers inside a fictional situation) are fine; claims about real systems must be true.",
+  "sections": [
+    {
+      "id": "drill-dsa-patterns",
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "title": "Name the pattern: ten problems, one minute each",
+      "summary": "Read each problem and name the pattern before thinking about code. The cue that should have given it away is shown after you answer.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": ["dsa", "coding-interviews", "pattern-recognition"],
+      "learningObjectives": ["Spot the words and constraints that point to a pattern", "Tell apart patterns that look alike: sliding window vs prefix sums, DP vs greedy"],
+      "sources": [],
+      "instructions": "Don't solve the problem. Name the pattern you'd start with. Look at the constraints as well as the story: `n ≤ 20` and `n ≤ 10^5` point to very different algorithms.",
+      "items": [
+        {
+          "id": "longest-sum-at-most-k",
+          "prompt": "Given an array of **non-negative** integers and `k`, return the length of the longest **contiguous** subarray whose sum is at most `k`. `n ≤ 10^5`.",
+          "options": ["Sliding window", "Prefix sums with a hash map", "Dynamic programming", "Heap"],
+          "answer": 0,
+          "pattern": "sliding-window",
+          "signal": "\"Contiguous\" plus \"longest\" plus non-negative values: growing the window only increases the sum, so you can shrink from the left when it's too big.",
+          "trap": "With negative numbers the sum isn't monotonic as the window grows, and the window logic breaks. Then it's prefix sums.",
+          "explanation": "Expand `right`, add to the sum, and while the sum exceeds `k` move `left` forward. Each index enters and leaves once: O(n) time, O(1) space."
+        },
+        {
+          "id": "count-subarrays-sum-k",
+          "prompt": "Count the subarrays whose sum equals `k`. Values **can be negative**. `n ≤ 2·10^4`.",
+          "options": ["Sliding window", "Prefix sums with a hash map", "Two pointers on a sorted copy", "Backtracking"],
+          "answer": 1,
+          "pattern": "prefix-sum",
+          "signal": "\"Sum equals k\" over subarrays, with negatives allowed: a subarray sum is `prefix[j] − prefix[i]`, so count earlier prefixes equal to `prefix[j] − k`.",
+          "trap": "Sliding window looks tempting, but negatives mean shrinking the window can increase the sum.",
+          "explanation": "Keep a map from prefix sum to how many times it has appeared, starting with `{0: 1}`. O(n) time, O(n) space. Sorting destroys the contiguity the question is about."
+        },
+        {
+          "id": "ship-within-days",
+          "prompt": "Packages with weights must ship in order within `D` days. Find the **least ship capacity** that makes it possible. `n ≤ 5·10^4`, weights `≤ 500`.",
+          "options": ["Greedy: always load the heaviest first", "DP over days and packages", "Binary search on the capacity", "Min-heap of package weights"],
+          "answer": 2,
+          "pattern": "binary-search-on-answer",
+          "signal": "\"Least X such that it's possible\", and feasibility is monotonic: if capacity `c` works, every capacity above `c` works too.",
+          "trap": "DP is correct but slower than needed. Check whether a yes/no question about one candidate answer is easy (here it's one O(n) greedy pass).",
+          "explanation": "Search capacities between `max(weights)` and `sum(weights)`; for each, count days with a greedy fill. O(n log(sum)) time."
+        },
+        {
+          "id": "days-until-warmer",
+          "prompt": "For each day's temperature, return how many days you'd wait for a **warmer** day (0 if none).",
+          "options": ["Heap of temperatures", "Monotonic stack", "Sliding window", "Binary search"],
+          "answer": 1,
+          "pattern": "monotonic-stack",
+          "signal": "\"Next greater element\" in disguise: for each item, the first later item that beats it.",
+          "trap": "A heap gives you the global maximum, not the nearest greater element to the right.",
+          "explanation": "Keep a stack of indices with decreasing temperatures. A warmer day pops every colder index and fills in its answer. Each index is pushed and popped once: O(n)."
+        },
+        {
+          "id": "course-order",
+          "prompt": "There are `n` courses and pairs `[a, b]` meaning `b` must be taken before `a`. Return an order to take all courses, or an empty list if it's impossible.",
+          "options": ["Union-find", "BFS for the shortest path", "Topological sort", "Backtracking over orderings"],
+          "answer": 2,
+          "pattern": "topological-sort",
+          "signal": "Prerequisites, dependency order, and \"impossible\" meaning there's a directed cycle.",
+          "trap": "Union-find tracks undirected connectivity; it can't tell `a → b` from `b → a`, so it can't order anything.",
+          "explanation": "Kahn's algorithm: repeatedly take courses with no remaining prerequisites. If you take fewer than `n`, there's a cycle. O(V + E)."
+        },
+        {
+          "id": "n-queens",
+          "prompt": "Return **all** distinct ways to place `n` queens on an `n × n` board so none attack each other. `n ≤ 9`.",
+          "options": ["Dynamic programming", "Backtracking", "Greedy placement row by row", "Union-find"],
+          "answer": 1,
+          "pattern": "backtracking",
+          "signal": "\"Return all\" configurations, with a tiny `n`: you have to enumerate, and pruning keeps it fast enough.",
+          "trap": "DP counts or optimises; it doesn't list every board. Bitmasks can speed up the conflict checks, but the search is still backtracking.",
+          "explanation": "Place one queen per row, skip columns and diagonals already under attack, and undo the choice when you return. Exponential in the worst case, which `n ≤ 9` allows."
+        },
+        {
+          "id": "meeting-rooms",
+          "prompt": "Given meetings as `[start, end)` times, return the **minimum number of rooms** needed so no two overlapping meetings share a room.",
+          "options": ["Intervals: sort by start, min-heap of end times", "Union-find over overlapping meetings", "Binary search on the number of rooms", "Dynamic programming over meetings"],
+          "answer": 0,
+          "pattern": "intervals",
+          "signal": "`[start, end]` pairs and \"at the same time\": the answer is the peak number of overlapping intervals.",
+          "trap": "Union-find merges chains of overlaps into one group even when not all of them overlap at the same moment, so it overcounts.",
+          "explanation": "Sort by start. Before each meeting, pop rooms whose end time has passed; the heap's largest size is the answer. O(n log n)."
+        },
+        {
+          "id": "fewest-coins",
+          "prompt": "Given coin denominations (arbitrary values) and an amount `≤ 10^4`, return the **fewest coins** that make the amount, or −1.",
+          "options": ["Greedy: take the largest coin first", "DP over amounts (unbounded knapsack)", "Two pointers", "Binary search"],
+          "answer": 1,
+          "pattern": "dp-knapsack",
+          "signal": "\"Fewest\" with reusable items and a target total, and the denominations are arbitrary (not a real currency).",
+          "trap": "Greedy fails for coins `[1, 3, 4]` and amount `6`: it picks 4 + 1 + 1 (three coins), but 3 + 3 uses two.",
+          "explanation": "`best[a] = 1 + min(best[a − c])` over coins `c ≤ a`. O(amount × coins) time, O(amount) space."
+        },
+        {
+          "id": "cycle-constant-memory",
+          "prompt": "Decide whether a singly linked list has a cycle using **O(1) extra memory**.",
+          "options": ["Hash set of visited nodes", "Fast and slow pointers", "Recursion with a visited flag", "Sort the node addresses"],
+          "answer": 1,
+          "pattern": "linked-list-pointers",
+          "signal": "A cycle in a linked list plus a constant-space limit.",
+          "trap": "A hash set of visited nodes is correct but uses O(n) memory, which the constraint rules out.",
+          "explanation": "Move one pointer by one step and another by two. If there's a cycle they meet; if the fast one reaches the end, there isn't. O(n) time, O(1) space."
+        },
+        {
+          "id": "wildcard-dictionary",
+          "prompt": "Design a word dictionary with `addWord` and `search`, where a search pattern may contain `.` matching any single letter.",
+          "options": ["Hash set of words", "Trie", "Sorted list with binary search", "Sliding window"],
+          "answer": 1,
+          "pattern": "trie",
+          "signal": "Many words sharing prefixes, plus a search that branches on a wildcard letter by letter.",
+          "trap": "A hash set handles exact matches in O(1), but a `.` forces you to try every word.",
+          "explanation": "Store words letter by letter in a trie. A `.` explores every child at that depth; other letters follow one edge. Adding a word is O(L)."
+        }
+      ]
+    },
+    {
+      "id": "scenario-traffic-tripled",
+      "type": "scenario",
+      "domain": "system-design",
+      "title": "Traffic tripled and p99 is 2.4 seconds. Someone says \"add Kafka\".",
+      "summary": "Four decisions on a live slowdown. Each step adds evidence; the best move each time is the one the evidence supports.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": ["system-design", "system-design-interviews", "databases", "backend"],
+      "learningObjectives": ["Measure where the time goes before choosing a building block", "Know when a cache, an index or a queue is the right answer, and when it isn't"],
+      "sources": [{ "title": "PostgreSQL documentation: pg_trgm", "url": "https://www.postgresql.org/docs/current/pgtrgm.html", "publisher": "PostgreSQL Global Development Group", "publishedAt": null }],
+      "role": "You own the product-search API",
+      "setup": "Search runs on stateless app servers behind a load balancer, with one PostgreSQL primary. Since a marketing campaign started, traffic is 3× normal and p99 latency went from 180 ms to 2.4 s. A teammate says: \"Let's put Kafka in front of it.\"",
+      "steps": [
+        {
+          "id": "first-move",
+          "situation": "It's 10:05. Nothing has been changed yet.",
+          "question": "What do you do first?",
+          "options": [
+            { "label": "Put a queue in front of the search endpoint", "verdict": "premature", "feedback": "Search is synchronous: the user is waiting for results. A queue adds latency and doesn't remove any work, and you don't know the bottleneck yet." },
+            { "label": "Break p99 down by hop (load balancer, app, database) and check what's saturated: CPU, pool waits, queue depth", "verdict": "best", "feedback": "You can't choose a fix until you know where the 2.4 s goes and which resource is at its limit." },
+            { "label": "Double the number of app servers", "verdict": "reasonable", "feedback": "Cheap and reversible, and it helps if the app tier is saturated. But it's a guess: if the database is the bottleneck, more servers means more connections and more contention." },
+            { "label": "Shard the database", "verdict": "wrong", "feedback": "Sharding takes weeks and fixes write or storage limits you haven't shown exist." }
+          ],
+          "principle": "Measure before you prescribe: find which hop the time is spent in and which resource is saturated."
+        },
+        {
+          "id": "find-leverage",
+          "situation": "Traces show app CPU at 35%, but requests wait up to 2 s for a database connection. Postgres CPU is at 95%, and one query takes 70% of database time: `WHERE lower(name) LIKE '%term%'` over 4 million products.",
+          "question": "Where is the leverage?",
+          "options": [
+            { "label": "Raise the connection pool from 20 to 200", "verdict": "wrong", "feedback": "The database is CPU-bound. More concurrent queries means more contention and worse latency for all of them." },
+            { "label": "Add read replicas", "verdict": "reasonable", "feedback": "It spreads the load and buys time, but every replica still runs the same full scan. You'd pay for more machines to run a bad query." },
+            { "label": "Fix the query: the leading wildcard forces a sequential scan, so add a trigram index on `lower(name)` (pg_trgm) or move text search to a search index", "verdict": "best", "feedback": "A pg_trgm GIN index can serve `LIKE '%term%'` without scanning every row. One bad query was most of the load." },
+            { "label": "Autoscale the app tier", "verdict": "wrong", "feedback": "The app tier is at 35% CPU. It's waiting on the database, not short of compute." }
+          ],
+          "principle": "Cut waste before adding capacity. One bad query can be most of the load."
+        },
+        {
+          "id": "next-doubling",
+          "situation": "With the index, database CPU drops to 40% and p99 to 260 ms. Logs show 60% of searches are the same 200 campaign terms, and product data changes a few times an hour. The campaign doubles again next week.",
+          "question": "What do you add next?",
+          "options": [
+            { "label": "Cache results for popular terms for 60 seconds, with request coalescing", "verdict": "best", "feedback": "Reads repeat heavily and minute-old results are acceptable, so a short-TTL cache removes most of the load. Coalescing stops a popular key from stampeding the database when it expires." },
+            { "label": "Queue search requests to smooth the peak", "verdict": "wrong", "feedback": "Still a synchronous read. Smoothing means making users wait longer." },
+            { "label": "Migrate search to Elasticsearch now", "verdict": "reasonable", "feedback": "It may be right later for relevance and facets, but it's a migration with dual writes and index lag. Nothing in these numbers demands it this week." },
+            { "label": "Shard Postgres by product category", "verdict": "wrong", "feedback": "Reads are the problem, and there's no write or storage limit in sight." }
+          ],
+          "principle": "Use a cache when reads repeat and some staleness is acceptable, and say the staleness bound out loud."
+        },
+        {
+          "id": "where-queues-belong",
+          "situation": "Separately, \"export my order history\" builds a CSV in 20–40 s on an app thread. During the campaign these exports time out and tie up workers.",
+          "question": "Where does a queue actually belong?",
+          "options": [
+            { "label": "Here: accept the request, enqueue a job, return 202 with a job id, and notify the user when the file is ready", "verdict": "best", "feedback": "The caller doesn't need the file this second and the work is slow. Give each export an idempotency key so a retry doesn't build the file twice." },
+            { "label": "In front of search too, for consistency", "verdict": "wrong", "feedback": "Consistency of architecture isn't a reason. Search needs an answer now; exports don't." },
+            { "label": "Raise the request timeout to 60 s", "verdict": "wrong", "feedback": "It hides the problem and holds threads even longer, so the pool runs out sooner." }
+          ],
+          "principle": "A queue fits work the caller doesn't have to wait for. It changes when work happens; it doesn't make work disappear."
+        }
+      ],
+      "debrief": {
+        "chain": [
+          "Measure: which hop, and which resource is saturated",
+          "Remove waste: the bad query, the missing index",
+          "Offload repeated reads: a cache with an explicit staleness bound",
+          "Decouple slow work the caller doesn't wait for: queue, worker, idempotency key",
+          "Scale or partition state last, when one node's writes or storage run out"
+        ],
+        "strongAnswer": "Before adding components I'd find where the time goes: latency per hop and which resource is saturated. Here the database was CPU-bound on a leading-wildcard `LIKE`, so the fix was an index, not more machines. Then, because 60% of searches repeat and minute-old results are fine, a short-TTL cache with request coalescing. A queue only goes where the user doesn't need the result now, like the CSV export. I'd shard only if writes or storage outgrow one node, and nothing here shows that.",
+        "pitfalls": [
+          "Naming a technology (Kafka) before naming the bottleneck",
+          "Adding app servers when the database is the bottleneck",
+          "Putting a queue in front of a synchronous read"
+        ]
+      }
+    },
+    {
+      "id": "scenario-fde-pilot",
+      "type": "scenario",
+      "domain": "fde-customer",
+      "title": "\"We want an AI assistant for dispatchers\" in a two-week pilot",
+      "summary": "A customer gives you one sentence of requirements and fourteen days. Three decisions: what to ask, what to build first, and how to prove it worked.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": ["behavioral", "ai-evaluation", "system-design-interviews"],
+      "learningObjectives": ["Start discovery from the user's job and real data", "Cut a first slice small enough to ship and measure in a week"],
+      "sources": [],
+      "role": "You're the forward deployed engineer",
+      "setup": "A logistics customer's VP of operations wants \"an AI assistant for dispatchers\" live in a two-week pilot. Dispatchers work in a 15-year-old transport management system (TMS) and a shared spreadsheet.",
+      "steps": [
+        {
+          "id": "kickoff",
+          "situation": "Day 1, kickoff with the VP.",
+          "question": "What do you ask for first?",
+          "options": [
+            { "label": "Which LLM provider and vector database they'd prefer", "verdict": "wrong", "feedback": "Technology before the problem. The VP can't answer usefully, and the answer won't change week 1." },
+            { "label": "To sit with two dispatchers for a shift, and read access to a week of real tickets", "verdict": "best", "feedback": "You'll see where the time actually goes and what the data really looks like, which no kickoff deck shows." },
+            { "label": "A full requirements document before any work starts", "verdict": "premature", "feedback": "Two weeks can't absorb a requirements phase. You'll learn more from the work and the users than from a document." },
+            { "label": "A list of every system the assistant should connect to", "verdict": "reasonable", "feedback": "Useful soon, but it's breadth before you know which job you're helping with." }
+          ],
+          "principle": "Start from the user's job and the real data, not the technology or the org chart."
+        },
+        {
+          "id": "week-one-slice",
+          "situation": "Shadowing shows dispatchers spend much of the day answering \"where is my shipment?\" emails: look up the TMS, copy the status, write a reply. 8% of shipments have no scan in the last 24 hours.",
+          "question": "What do you build in week 1?",
+          "options": [
+            { "label": "A chat assistant that answers any logistics question", "verdict": "wrong", "feedback": "Unbounded scope, nothing to evaluate against, and no way to finish in a week." },
+            { "label": "Draft replies to \"where is my shipment?\" emails from the TMS status, for a dispatcher to approve; flag shipments with no recent scan instead of guessing", "verdict": "best", "feedback": "It removes real, frequent toil, keeps a human approving every message, and has an honest \"I don't know\" path for missing data." },
+            { "label": "Clean the whole TMS dataset first", "verdict": "premature", "feedback": "Worth doing eventually, but it's weeks of work before anyone benefits. Handle the gaps you actually hit." },
+            { "label": "Fine-tune a model on past replies", "verdict": "premature", "feedback": "Looking up the right status is the hard part; tone is the easy part. Fine-tuning before you have evals locks in guesses." }
+          ],
+          "principle": "Ship the smallest slice that removes real toil, with a human in the loop and an explicit \"I don't know\" path."
+        },
+        {
+          "id": "prove-it",
+          "situation": "End of week 1: 300 drafts written. The VP asks, \"Is it working?\"",
+          "question": "How do you answer?",
+          "options": [
+            { "label": "Demo the three best drafts", "verdict": "wrong", "feedback": "Cherry-picked examples don't answer the question, and the VP will find the bad ones later." },
+            { "label": "Share how many drafts were sent unedited, lightly edited or rewritten; handling time before and after for the same dispatchers; and the errors found, with what you changed", "verdict": "best", "feedback": "It uses the customer's own measure of value and shows the failures alongside the wins, which builds trust." },
+            { "label": "Quote the model's benchmark scores", "verdict": "wrong", "feedback": "Benchmarks say nothing about this customer's emails or data." },
+            { "label": "Say it's too early to tell", "verdict": "reasonable", "feedback": "Honest, but you do have data. Share it and say plainly what's still uncertain." }
+          ],
+          "principle": "Prove impact with the customer's own metric and an honest error log, ideally agreed before you start."
+        }
+      ],
+      "debrief": {
+        "chain": [
+          "Find the job: watch the users and read real data",
+          "Pick one frequent, painful task you can finish in a week",
+          "Keep a human approving outputs and an explicit path for unknowns",
+          "Measure with the customer's own metric, and show the errors too"
+        ],
+        "strongAnswer": "I wouldn't start with models. I'd spend the first day with dispatchers and a week of real tickets to find the most frequent painful task. Here that's status emails, so week 1 is drafted replies from the TMS that a dispatcher approves, with missing scans flagged instead of guessed. At the end of the week I'd report edit rates, handling time before and after, and the errors we found, then agree on what to expand next.",
+        "pitfalls": [
+          "Choosing tools before understanding the task",
+          "Building something general that can't be evaluated",
+          "Reporting demos instead of measurements"
+        ]
+      }
+    },
+    {
+      "id": "cards-recall",
+      "type": "cards",
+      "title": "Recall: cues, trade-offs and one number",
+      "summary": "Eight cards from today's drill and scenarios. Say the answer out loud before you flip.",
+      "estimatedMinutes": 4,
+      "tags": ["pattern-recognition", "coding-interviews", "system-design-interviews"],
+      "learningObjectives": ["Recall the cue for each pattern without seeing options"],
+      "sources": [],
+      "cards": [
+        { "id": "cue-window", "kind": "pattern", "front": "\"Contiguous\" + non-negative values + longest or shortest. Which pattern?", "back": "Sliding window. If values can be negative, switch to prefix sums with a hash map." },
+        { "id": "cue-answer-search", "kind": "pattern", "front": "\"The least capacity (or speed) such that it's possible.\" Which pattern?", "back": "Binary search on the answer, with an O(n) feasibility check. It works because feasibility is monotonic." },
+        { "id": "cue-next-greater", "kind": "pattern", "front": "\"Next warmer day\", \"next greater element\", \"stock span\". Which pattern?", "back": "Monotonic stack. Each index is pushed and popped once, so it's O(n)." },
+        { "id": "replica-wrong", "kind": "tradeoff", "front": "When is a read replica the wrong fix?", "back": "When the primary is write-bound, when reads must see their own writes immediately (replication lag), or when every replica would run the same bad query." },
+        { "id": "queue-sync", "kind": "concept", "front": "Why doesn't a queue help a slow synchronous read?", "back": "The user still waits for the answer. A queue only changes when the work runs. It helps when the caller can take a job id and come back later." },
+        { "id": "littles-law", "kind": "number", "front": "200 requests/s at 50 ms each: how many are in flight? And at 2 s?", "back": "Little's law, L = λW: 200 × 0.05 = 10 in flight. At 2 s it's 400, which is why one slow dependency exhausts connection pools." },
+        { "id": "fde-first-questions", "kind": "question", "front": "A customer wants \"an AI assistant\". What are your first three questions?", "back": "Who uses it, and for which task? What does a good outcome look like, and how is it measured today? What data and systems does that task touch, and who owns them?" },
+        { "id": "idempotency-key", "kind": "definition", "front": "What is an idempotency key?", "back": "A client-supplied id the server stores with a request's result, so a retry returns the same result instead of repeating the side effect (a second charge, a second export)." }
+      ]
+    }
+  ]
+}

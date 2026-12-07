@@ -20,6 +20,7 @@ const RadarPage = lazy(() => import('./features/radar/RadarPage').then((m) => ({
 const LibraryPage = lazy(() => import('./features/library/LibraryPage').then((m) => ({ default: m.LibraryPage })));
 const ProgressPage = lazy(() => import('./features/progress/ProgressPage').then((m) => ({ default: m.ProgressPage })));
 const SavedPage = lazy(() => import('./features/saved/SavedPage').then((m) => ({ default: m.SavedPage })));
+const PracticePage = lazy(() => import('./features/practice/PracticePage').then((m) => ({ default: m.PracticePage })));
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 function route(path: string) {
@@ -32,6 +33,7 @@ function route(path: string) {
   if ((p = match('/design/:date/:id', path))) return <DesignLabPage key={path} date={p.date!} id={p.id!} />;
   if (match('/gym', path)) return <GymPage />;
   if ((p = match('/gym/:gameId', path))) return <GamePage key={path} gameId={p.gameId!} />;
+  if ((p = match('/practice/:date/:id', path))) return <PracticePage key={path} date={p.date!} id={p.id!} />;
   if (match('/radar', path)) return <RadarPage />;
   if (match('/library', path)) return <LibraryPage />;
   if (match('/progress', path)) return <ProgressPage />;

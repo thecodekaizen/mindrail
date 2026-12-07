@@ -120,6 +120,8 @@ export const BackupSchema = z.object({
 export type Backup = z.infer<typeof BackupSchema>;
 
 export const itemKey = (date: string, sectionId: string) => `${date}/${sectionId}`;
+/** Answer id for one part (drill item, scenario step, card) of a practice section; stored like a quiz answer. */
+export const partKey = (sectionId: string, partId: string) => `${sectionId}--${partId}`;
 
 /** Outcome-based XP: rewards learning done, not time spent or days in a row. */
 export const XP: Record<SectionType, number> = {
@@ -129,6 +131,9 @@ export const XP: Record<SectionType, number> = {
   dsa: 20,
   'system-design': 30,
   game: 10,
+  drill: 15,
+  scenario: 20,
+  cards: 10,
 };
 export const XP_DSA_SOLVED_BONUS = 20;
 export const XP_QUIZ_CORRECT = 5;

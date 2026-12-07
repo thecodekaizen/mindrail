@@ -35,6 +35,7 @@ export function TodayPage() {
       briefs: rankSections(byType(e, 'brief'), data.prefs),
       radar: rankSections(byType(e, 'tech-radar'), data.prefs),
       games: rankSections(byType(e, 'game'), data.prefs),
+      practice: e.sections.filter((s) => s.type === 'drill' || s.type === 'scenario' || s.type === 'cards'),
       plan: buildCommutePlan(e, data.prefs),
     };
   }, [state, data.prefs]);
@@ -207,6 +208,19 @@ export function TodayPage() {
               </article>
             )}
           </div>
+
+          {r.practice.length > 0 && (
+            <>
+              <div className="section-head">
+                <h2 className="section-title">Interview reps</h2>
+              </div>
+              <div className="grid-3">
+                {r.practice.map((s) => (
+                  <StoryCard key={s.id} date={e.date} section={s} cta="Start" />
+                ))}
+              </div>
+            </>
+          )}
 
           {r.briefs.length > 0 && (
             <>

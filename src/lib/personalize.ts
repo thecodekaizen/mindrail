@@ -1,8 +1,8 @@
-import type { Prefs } from './model';
-import type { Block, Edition, Quiz, Section, SectionOf, SectionType } from './schema';
+import { partKey, type Prefs } from './model';
+import type { Block, DrillSection, Edition, Quiz, Section, SectionOf, SectionType } from './schema';
 
 const GOAL_TYPES: Record<Prefs['goal'], SectionType[]> = {
-  interviews: ['dsa', 'system-design', 'concept'],
+  interviews: ['dsa', 'system-design', 'drill', 'scenario', 'concept'],
   sharp: ['concept', 'brief', 'tech-radar', 'system-design'],
   fitness: ['game', 'dsa'],
   mixed: [],
@@ -45,6 +45,9 @@ export const TYPE_LABEL: Record<SectionType, string> = {
   brief: 'Engineering Brief',
   'tech-radar': 'Tech Radar',
   game: 'Brain Gym',
+  drill: 'Pattern Drill',
+  scenario: 'Scenario',
+  cards: 'Flashcards',
 };
 
 export function sectionHref(date: string, s: Pick<Section, 'id' | 'type'> & { gameId?: string }): string {
@@ -55,6 +58,10 @@ export function sectionHref(date: string, s: Pick<Section, 'id' | 'type'> & { ga
       return `/design/${date}/${s.id}`;
     case 'game':
       return `/gym/${s.gameId ?? s.id}`;
+    case 'drill':
+    case 'scenario':
+    case 'cards':
+      return `/practice/${date}/${s.id}`;
     default:
       return `/read/${date}/${s.id}`;
   }
@@ -79,6 +86,12 @@ const BUDGETS: Record<Prefs['minutes'], [number, number, number, number, number]
  * A linear, distraction-free session built from today's shared edition.
  * intro → interactive explanation → one challenge → recall check → recap.
  */
+const DRILL_REPS: Record<Prefs['minutes'], number> = { 10: 2, 15: 3, 25: 4 };
+
+function drillQuiz(sectionId: string, it: DrillSection['items'][number]): Quiz {
+  return { type: 'quiz', id: partKey(sectionId, it.id), question: it.prompt, options: it.options, answer: it.answer, explanation: `**Cue:** ${it.signal}\n\n${it.explanation}` };
+}
+
 export function buildCommutePlan(edition: Edition, prefs: Prefs): CommuteStep[] {
   const [tIntro, tExplore, tChallenge, tCheck, tRecap] = BUDGETS[prefs.minutes];
   const steps: CommuteStep[] = [];
@@ -97,6 +110,9 @@ export function buildCommutePlan(edition: Edition, prefs: Prefs): CommuteStep[] 
   const challenge = pickChallenge(edition, prefs);
   if (challenge) steps.push({ kind: 'challenge', minutes: tChallenge, section: challenge });
 
+  // Pattern-recognition reps ride along in the check step; same answer ids as the drill page.
+  const drill = byType(edition, 'drill')[0];
+  if (drill) quizzes.push(...drill.items.slice(0, DRILL_REPS[prefs.minutes]).map((it) => drillQuiz(drill.id, it)));
   if (quizzes.length && concept) steps.push({ kind: 'check', minutes: tCheck, quizzes, section: concept });
   steps.push({ kind: 'recap', minutes: tRecap });
   return steps;
