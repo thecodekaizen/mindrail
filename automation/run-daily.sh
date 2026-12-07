@@ -71,6 +71,7 @@ publish() {
   # 9–11: publish (atomic, never overwrites) and commit content only
   npm run -s publish-edition -- "$OUT" --commit
   npm run -s check-links -- "$DATE" || true
+  npx tsx scripts/practice-coverage.ts --date "$DATE" --summary || true
   if [ "${MINDRAIL_PUSH:-0}" != "1" ]; then
     echo "committed locally; set MINDRAIL_PUSH=1 to push and deploy"; return 0
   fi
@@ -79,7 +80,9 @@ publish() {
   # 12–13: verify the deployment serves the new edition
   [ -n "${MINDRAIL_SITE_URL:-}" ] || return 0
   for _ in $(seq 1 30); do
-    if curl -fsS "$MINDRAIL_SITE_URL/content/latest.json" | grep -q "\"date\": *\"$DATE\""; then
+    # The pointer and the edition it points at, so a half-finished deploy doesn't count as live.
+    if curl -fsS "$MINDRAIL_SITE_URL/content/latest.json" | grep -q "\"date\": *\"$DATE\"" &&
+      curl -fsS "$MINDRAIL_SITE_URL/$PUBLISHED" | grep -q "\"date\": *\"$DATE\""; then
       echo "verified live at $MINDRAIL_SITE_URL"; return 0
     fi
     sleep 20

@@ -2,7 +2,7 @@
 
 ## State (2026-12-08): live at https://mindrail-pi.vercel.app
 - React 19 + TS 7 + Vite 8, static. Edition contract: `src/lib/schema.ts`. Docs: `docs/*.md`.
-- Editions 1–6 published by the Orca/Antigravity run (05:30 IST, `automation/ORCA_DAILY.md`); none on 2026-12-04.
+- Editions published by the Orca "MINDRAIL daily edition" automation (Antigravity, daily 22:00 IST, dated that day; precheck skips if it exists; `automation/ORCA_DAILY.md`). None on 2026-12-04. No. 7 (2026-12-08) was published by hand from the dry run, so the first automated interview-mix edition is 2026-12-09 22:00.
 - Interview practice added: section types `drill` (name the pattern; cue + trap), `scenario` (evidence → best next move → principle → debrief), `cards`. Page `/practice/:date/:id`, "Interview reps" on Today, drill items ride in the commute check step, finished items enter the 1/3/7/21 review queue.
 - From 2026-12-08 the validator requires a `dsa-patterns` drill (≥ 5 distinct patterns), a scenario and a deck. The brief prints practice coverage (`scripts/practice-coverage.ts`): weekday scenario domain, least-recently-drilled patterns.
 - Editor references: `automation/samples/interview-sections.json`, `automation/curriculum/INTERVIEW_PLAYBOOK.md` (Antigravity research, cited).
@@ -11,7 +11,8 @@
 ## Not yet done
 - Sync relay needs storage: Vercel → Storage → Upstash Redis → connect to `mindrail`, then redeploy.
 - Commits are SSH-signed. Scheduled runs need a signing agent that doesn't prompt.
-- Not checked yet: Safari/iOS. The Antigravity browser audit of the live site failed (shell denied); redo it.
+- Not checked yet: Safari/iOS. Live site checked in Chrome on 2026-12-08 (browser work stays with Claude, not Antigravity).
+- Stale devices: fixed in SW (no content timeout) and app (refetch on resume, reload on new worker). Open: hide DSA pattern chips until a guess; a Reps tab in the phone bar.
 
 ## Decisions
 - Sync: no accounts. A 16-word code with an E2E-encrypted blob on Upstash; the merge is a join.

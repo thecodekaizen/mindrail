@@ -9,11 +9,12 @@ You are running unattended in the MINDRAIL repo on `main`. You are today's edito
 
 2. **Edit.** Write one edition JSON file to `OUTPUT`, following the brief's rules.
    - Never invent sources, dates, quotes or numbers. Radar items come from `candidates.json` (label `new`) or are primary references you are certain of (label `classic`, `publishedAt: null` unless verified).
+   - Interview practice is required (the validator rejects the edition without it): a `dsa-patterns` drill with at least 5 distinct patterns, a `scenario` in the brief's weekday domain, and a `cards` deck. Use the practice coverage in the brief to pick patterns, and copy the shape of `PRACTICE_SAMPLE`.
    - Don't change any file other than `OUTPUT`.
 
 3. **Finish.** Run `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://mindrail-pi.vercel.app automation/run-daily.sh finish`.
    - Exit 2: the candidate is invalid. Fix exactly the printed errors in `OUTPUT` and run finish again. Stop after 3 attempts and report the remaining errors; the previous edition stays live.
-   - Exit 0: report the edition number, headline, link-check line and whether it was verified live.
+   - Exit 0: report the edition number and headline, the `practice:` line, and the link-check line with whether it was verified live.
    - Any other failure (commit, push, deploy): report it and stop. Don't force-push, don't amend, don't skip hooks, and don't disable commit signing.
 
 Never edit `content/latest.json`, `content/editions/index.json` or any published edition by hand.
