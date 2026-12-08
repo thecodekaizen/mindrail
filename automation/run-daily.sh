@@ -81,8 +81,9 @@ publish() {
   [ -n "${MINDRAIL_SITE_URL:-}" ] || return 0
   for _ in $(seq 1 30); do
     # The pointer and the edition it points at, so a half-finished deploy doesn't count as live.
-    if curl -fsS "$MINDRAIL_SITE_URL/content/latest.json" | grep -q "\"date\": *\"$DATE\"" &&
-      curl -fsS "$MINDRAIL_SITE_URL/$PUBLISHED" | grep -q "\"date\": *\"$DATE\""; then
+    # Capture first: with pipefail, `curl | grep -q` fails when grep exits early on a match.
+    if grep -q "\"date\": *\"$DATE\"" <<<"$(curl -fsS "$MINDRAIL_SITE_URL/content/latest.json" 2>/dev/null)" &&
+      grep -q "\"date\": *\"$DATE\"" <<<"$(curl -fsS "$MINDRAIL_SITE_URL/$PUBLISHED" 2>/dev/null)"; then
       echo "verified live at $MINDRAIL_SITE_URL"; return 0
     fi
     sleep 20

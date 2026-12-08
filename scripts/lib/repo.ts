@@ -219,6 +219,8 @@ export function conceptsCovered(edition: Edition, cx: CurriculumContext): Set<st
 export function curriculumChecks(edition: Edition, where: string, cx: CurriculumContext, history: Edition[], report: Report) {
   const seen = new Set<string>();
   for (const e of history) if (e.date < edition.date) for (const c of conceptsCovered(e, cx)) seen.add(c);
+  // A prerequisite taught elsewhere in the same edition counts for the prerequisite warning.
+  const today = conceptsCovered(edition, cx);
 
   for (const s of edition.sections) {
     const ids = s.conceptIds ?? [];
@@ -227,7 +229,7 @@ export function curriculumChecks(edition: Edition, where: string, cx: Curriculum
     for (const o of s.objectiveIds ?? []) if (!objectives.has(o)) report.errors.push(`${where} ${s.id}: objective "${o}" is not an objective of this section's concepts`);
     if (edition.date >= CURRICULUM_FROM && LINKED_TYPES.has(s.type) && ids.length === 0) report.errors.push(`${where} ${s.id}: ${s.type} sections need "conceptIds"`);
     for (const c of ids) {
-      const missing = (cx.concepts.get(c)?.prerequisites ?? []).filter((p) => !seen.has(p) && !ids.includes(p));
+      const missing = (cx.concepts.get(c)?.prerequisites ?? []).filter((p) => !seen.has(p) && !today.has(p));
       if (missing.length) report.warnings.push(`${where} ${s.id}: teaches "${c}" before its prerequisites ${missing.join(', ')} have appeared`);
     }
   }
