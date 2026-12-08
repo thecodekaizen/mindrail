@@ -1,45 +1,133 @@
 {
   "version": "1",
   "sections": {
-    "2026-12-01/consistent-hashing": ["ds-consistent-hashing"],
-    "2026-12-01/longest-unique-substring": ["dsa-sliding-window", "dsa-hashing"],
-    "2026-12-01/url-shortener": ["sd-interview-framework", "be-caching", "ds-partitioning"],
-    "2026-12-01/index-write-cost": ["db-indexes-btree"],
-    "2026-12-01/git-objects": ["dsa-hashing"],
-    "2026-12-01/tcp-handshake": ["net-tcp"],
-    "2026-12-02/cache-invalidation": ["be-caching"],
-    "2026-12-02/lru-cache": ["dsa-data-structure-design"],
-    "2026-12-02/distributed-cache": ["be-caching", "ds-consistent-hashing"],
-    "2026-12-02/kv-cache-llm-inference": ["aiinf-kv-cache"],
-    "2026-12-02/materialized-views-incremental": ["db-columnar-olap"],
-    "2026-12-03/queueing-backpressure": ["be-backpressure"],
-    "2026-12-03/task-scheduler-cooldown": ["dsa-heaps-top-k", "dsa-greedy"],
-    "2026-12-03/distributed-rate-limiter": ["be-rate-limiting"],
-    "2026-12-03/prefill-vs-decode": ["aiinf-prefill-decode"],
-    "2026-12-03/event-time-vs-processing-time": ["ds-event-time"],
-    "2026-12-05/rendezvous-hashing": ["ds-rendezvous-hashing"],
-    "2026-12-05/sliding-window-maximum": ["dsa-monotonic-deque"],
-    "2026-12-05/cdc-outbox-pipeline": ["ds-cdc-outbox"],
-    "2026-12-05/continuous-batching-paged-attention": ["aiinf-batching"],
-    "2026-12-05/post-quantum-key-exchange": ["net-http-tls"],
-    "2026-12-06/bloom-filters": ["db-bloom-filters"],
-    "2026-12-06/top-k-frequent-elements": ["dsa-heaps-top-k"],
-    "2026-12-06/lsm-storage-engine": ["db-lsm-trees"],
-    "2026-12-06/speculative-decoding": ["aiinf-speculative-decoding"],
-    "2026-12-06/wal-aries-recovery": ["db-wal-recovery"],
-    "2026-12-06/cryptanalysis-and-pqc-urgency": ["net-http-tls"],
-    "2026-12-07/columnar-storage-predicate-pushdown": ["db-columnar-olap"],
-    "2026-12-07/merge-intervals": ["dsa-intervals"],
-    "2026-12-07/disaggregated-llm-serving": ["aiinf-disaggregated-serving"],
-    "2026-12-07/kv-cache-tiering-and-prefix-reuse": ["aiinf-kv-cache"],
-    "2026-12-07/managed-kafka-consumers-vs-loops": ["be-queues-async"],
-    "2026-12-07/pii-firewall-pattern-for-llms": ["fde-data-boundaries", "ai-guardrails-injection"],
-    "2026-12-08/raft-consensus": ["ds-consensus-raft"],
-    "2026-12-08/min-batch-capacity": ["dsa-binary-search"],
-    "2026-12-08/hybrid-vector-lexical-search": ["ai-hybrid-search"],
-    "2026-12-08/velox-linux-foundation-execution": ["db-columnar-olap"],
-    "2026-12-08/rank-provenance-gap-training": ["rel-observability"],
-    "2026-12-08/copilot-fusion-model-routing": ["ai-model-routing"],
-    "2026-12-08/scenario-fde-claims-copilot": ["fde-discovery", "ai-evals", "ai-guardrails-injection"]
+    "2026-12-01/consistent-hashing": [
+      "ds-consistent-hashing"
+    ],
+    "2026-12-01/longest-unique-substring": [
+      "dsa-sliding-window",
+      "dsa-hashing"
+    ],
+    "2026-12-01/url-shortener": [
+      "sd-interview-framework",
+      "be-caching",
+      "ds-partitioning"
+    ],
+    "2026-12-01/index-write-cost": [
+      "db-indexes-btree"
+    ],
+    "2026-12-01/git-objects": [
+      "dsa-hashing"
+    ],
+    "2026-12-01/tcp-handshake": [
+      "net-tcp"
+    ],
+    "2026-12-02/cache-invalidation": [
+      "be-caching"
+    ],
+    "2026-12-02/lru-cache": [
+      "dsa-data-structure-design"
+    ],
+    "2026-12-02/distributed-cache": [
+      "be-caching",
+      "ds-consistent-hashing"
+    ],
+    "2026-12-02/kv-cache-llm-inference": [
+      "aiinf-kv-cache"
+    ],
+    "2026-12-02/materialized-views-incremental": [
+      "db-columnar-olap"
+    ],
+    "2026-12-03/queueing-backpressure": [
+      "be-backpressure"
+    ],
+    "2026-12-03/task-scheduler-cooldown": [
+      "dsa-heaps-top-k",
+      "dsa-greedy"
+    ],
+    "2026-12-03/distributed-rate-limiter": [
+      "be-rate-limiting"
+    ],
+    "2026-12-03/prefill-vs-decode": [
+      "aiinf-prefill-decode"
+    ],
+    "2026-12-03/event-time-vs-processing-time": [
+      "ds-event-time"
+    ],
+    "2026-12-04/rendezvous-hashing": [
+      "ds-rendezvous-hashing"
+    ],
+    "2026-12-04/sliding-window-maximum": [
+      "dsa-monotonic-deque"
+    ],
+    "2026-12-04/cdc-outbox-pipeline": [
+      "ds-cdc-outbox"
+    ],
+    "2026-12-04/continuous-batching-paged-attention": [
+      "aiinf-batching"
+    ],
+    "2026-12-04/post-quantum-key-exchange": [
+      "net-http-tls"
+    ],
+    "2026-12-05/bloom-filters": [
+      "db-bloom-filters"
+    ],
+    "2026-12-05/top-k-frequent-elements": [
+      "dsa-heaps-top-k"
+    ],
+    "2026-12-05/lsm-storage-engine": [
+      "db-lsm-trees"
+    ],
+    "2026-12-05/speculative-decoding": [
+      "aiinf-speculative-decoding"
+    ],
+    "2026-12-05/wal-aries-recovery": [
+      "db-wal-recovery"
+    ],
+    "2026-12-05/cryptanalysis-and-pqc-urgency": [
+      "net-http-tls"
+    ],
+    "2026-12-06/columnar-storage-predicate-pushdown": [
+      "db-columnar-olap"
+    ],
+    "2026-12-06/merge-intervals": [
+      "dsa-intervals"
+    ],
+    "2026-12-06/disaggregated-llm-serving": [
+      "aiinf-disaggregated-serving"
+    ],
+    "2026-12-06/kv-cache-tiering-and-prefix-reuse": [
+      "aiinf-kv-cache"
+    ],
+    "2026-12-06/managed-kafka-consumers-vs-loops": [
+      "be-queues-async"
+    ],
+    "2026-12-06/pii-firewall-pattern-for-llms": [
+      "fde-data-boundaries",
+      "ai-guardrails-injection"
+    ],
+    "2026-12-07/raft-consensus": [
+      "ds-consensus-raft"
+    ],
+    "2026-12-07/min-batch-capacity": [
+      "dsa-binary-search"
+    ],
+    "2026-12-07/hybrid-vector-lexical-search": [
+      "ai-hybrid-search"
+    ],
+    "2026-12-07/velox-linux-foundation-execution": [
+      "db-columnar-olap"
+    ],
+    "2026-12-07/rank-provenance-gap-training": [
+      "rel-observability"
+    ],
+    "2026-12-07/copilot-fusion-model-routing": [
+      "ai-model-routing"
+    ],
+    "2026-12-07/scenario-fde-claims-copilot": [
+      "fde-discovery",
+      "ai-evals",
+      "ai-guardrails-injection"
+    ]
   }
 }

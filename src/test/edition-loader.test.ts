@@ -54,4 +54,20 @@ describe('loadLatest', () => {
     mockFetch({ '/content/latest.json': new TypeError('Failed to fetch') });
     await expect(loadLatest(new MemoryKV())).rejects.toThrow(/unreachable/);
   });
+
+  it('updates lastGood when the server latest date moves back to sync with today', async () => {
+    const kv = new MemoryKV();
+    const ahead = { ...latest, date: '2026-12-09', editionNumber: 8, path: '/content/editions/2026/12/09/edition.json' };
+    const aheadEd = { ...sampleEditionRaw(), date: '2026-12-09', publishedAt: '2026-12-09T00:08:00+05:30', editionNumber: 8 };
+    mockFetch({ '/content/latest.json': ahead, [ahead.path]: aheadEd });
+    await loadLatest(kv);
+    expect(await kv.get('meta', 'lastGood')).toBe('2026-12-09');
+
+    const synced = { ...latest, date: '2026-12-08', editionNumber: 8, path: '/content/editions/2026/12/08/edition.json' };
+    const syncedEd = { ...sampleEditionRaw(), date: '2026-12-08', publishedAt: '2026-12-08T12:22:00+05:30', editionNumber: 8 };
+    mockFetch({ '/content/latest.json': synced, [synced.path]: syncedEd });
+    const r = await loadLatest(kv);
+    expect(r.edition.date).toBe('2026-12-08');
+    expect(await kv.get('meta', 'lastGood')).toBe('2026-12-08');
+  });
 });

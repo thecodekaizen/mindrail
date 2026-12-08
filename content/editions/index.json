@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "editions": [
     {
-      "date": "2026-12-09",
+      "date": "2026-12-08",
       "editionNumber": 8,
       "headline": "Slice, suspect, bisect",
       "theme": "Debugging as a search problem: narrowing the blast radius in services, LLM serving and data pipelines",
@@ -14,7 +14,7 @@
         "networking",
         "mental-fitness"
       ],
-      "path": "/content/editions/2026/12/09/edition.json",
+      "path": "/content/editions/2026/12/08/edition.json",
       "sections": [
         {
           "id": "systematic-debugging",
@@ -180,7 +180,7 @@
       ]
     },
     {
-      "date": "2026-12-08",
+      "date": "2026-12-07",
       "editionNumber": 7,
       "headline": "Agree on the log, fuse the search",
       "theme": "Consensus, routing & provenance: keeping distributed logs, search indexes, and AI fleets aligned",
@@ -193,7 +193,7 @@
         "security",
         "mental-fitness"
       ],
-      "path": "/content/editions/2026/12/08/edition.json",
+      "path": "/content/editions/2026/12/07/edition.json",
       "sections": [
         {
           "id": "raft-consensus",
@@ -377,7 +377,7 @@
       ]
     },
     {
-      "date": "2026-12-07",
+      "date": "2026-12-06",
       "editionNumber": 6,
       "headline": "Skip the columns, split the phases",
       "theme": "Columnar layout, disaggregated serving & selective transfer: moving only the bytes that matter",
@@ -390,7 +390,7 @@
         "security",
         "mental-fitness"
       ],
-      "path": "/content/editions/2026/12/07/edition.json",
+      "path": "/content/editions/2026/12/06/edition.json",
       "sections": [
         {
           "id": "columnar-storage-predicate-pushdown",
@@ -533,7 +533,7 @@
       ]
     },
     {
-      "date": "2026-12-06",
+      "date": "2026-12-05",
       "editionNumber": 5,
       "headline": "Skip the miss, verify the draft",
       "theme": "Probabilistic shortcuts, speculative verification & durable logs: doing less work without sacrificing exactness",
@@ -546,7 +546,7 @@
         "security",
         "mental-fitness"
       ],
-      "path": "/content/editions/2026/12/06/edition.json",
+      "path": "/content/editions/2026/12/05/edition.json",
       "sections": [
         {
           "id": "bloom-filters",
@@ -680,7 +680,7 @@
       ]
     },
     {
-      "date": "2026-12-05",
+      "date": "2026-12-04",
       "editionNumber": 4,
       "headline": "Routing without a ring, batching without stalls",
       "theme": "Stateless routing, continuous pipelines & zero-stall serving: keeping state consistent without bottlenecks",
@@ -693,7 +693,7 @@
         "security",
         "mental-fitness"
       ],
-      "path": "/content/editions/2026/12/05/edition.json",
+      "path": "/content/editions/2026/12/04/edition.json",
       "sections": [
         {
           "id": "rendezvous-hashing",

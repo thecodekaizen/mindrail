@@ -34,13 +34,13 @@ export function parseEdition(raw: unknown): Edition {
   return parsed.data;
 }
 
-/** Keep every validated edition on-device; remember the newest as last-known-good. */
-async function remember(kv: KV | null, edition: Edition) {
+/** Keep every validated edition on-device; remember the newest (or live latest) as last-known-good. */
+async function remember(kv: KV | null, edition: Edition, isLatest = false) {
   if (!kv) return;
   try {
     await kv.put('editions', edition.date, edition);
     const last = await kv.get<string>('meta', 'lastGood');
-    if (!last || last <= edition.date) await kv.put('meta', 'lastGood', edition.date);
+    if (isLatest || !last || last <= edition.date) await kv.put('meta', 'lastGood', edition.date);
   } catch {
     /* caching is best-effort */
   }
@@ -67,7 +67,7 @@ export async function loadLatest(kv: KV | null): Promise<Loaded> {
   try {
     const latest = LatestSchema.parse(await fetchJson('/content/latest.json'));
     const edition = parseEdition(await fetchJson(latest.path));
-    await remember(kv, edition);
+    await remember(kv, edition, true);
     return { edition, source: 'network' };
   } catch (e) {
     const problem = e instanceof Error ? e.message : String(e);

@@ -1,0 +1,1030 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 4,
+  "date": "2026-12-04",
+  "publishedAt": "2026-12-04T05:35:00+05:30",
+  "headline": "Routing without a ring, batching without stalls",
+  "dek": "Why rendezvous hashing replaces ring metadata with pure math, how monotonic deques track sliding-window peaks, how to design a transactional outbox CDC pipeline, and how continuous batching and post-quantum key exchange reshape modern infrastructure.",
+  "theme": "Stateless routing, continuous pipelines & zero-stall serving: keeping state consistent without bottlenecks",
+  "editorNote": "Edition 1 introduced consistent hashing with virtual nodes on a ring, and Edition 3's Up Next promised a look at ringless routing, continuous batching, and CDC. Today delivers all three: rendezvous hashing, PagedAttention + continuous batching, and a transactional outbox CDC pipeline—paired with a monotonic deque DSA lab and today's post-quantum TLS rollout.",
+  "tracks": [
+    "distributed-systems",
+    "system-design",
+    "dsa",
+    "llm-inference",
+    "data-engineering",
+    "security",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "rendezvous-hashing",
+      "title": "Rendezvous hashing: consistent routing without a ring",
+      "summary": "Highest Random Weight (HRW) hashing gives every key a deterministic preference order across nodes—eliminating virtual-node ring state while preserving minimal key movement on failure.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": [
+        "distributed-systems",
+        "system-design",
+        "algorithms",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Explain how Highest Random Weight (HRW) hashing maps keys to nodes without a hash ring",
+        "Compare key-movement guarantees and memory overhead of consistent hashing vs rendezvous hashing",
+        "Identify when O(N) per-key scoring is ideal versus when a ring or jump hash scales better"
+      ],
+      "sources": [],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "In Edition 1 we saw how **consistent hashing** places servers and keys onto a `0..2³²−1` ring so adding or removing a node only moves `1/N` of the keys. To keep load balanced, however, a hash ring needs hundreds of **virtual nodes** per physical server, plus shared ring-state metadata that every router has to keep in sync.\n\n**Rendezvous hashing**—also called **Highest Random Weight (HRW)** hashing—achieves the exact same `1/N` minimal disruption with zero ring structure. Given a key `k` and a list of live nodes `[n₁, n₂, …, nₘ]`, the router computes a combined score `H(k, nᵢ)` for each node and picks the node with the **highest score**."
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Why only 1/N keys move when a node leaves",
+          "text": "Because `H(k, nᵢ)` depends only on `k` and `nᵢ`, removing node `X` only affects keys where `X` had the highest score. Every other key still sees the exact same winner among the remaining nodes—and each key's *second-highest* score is automatically its failover target."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Stateless HRW routing: each router hashes (key, node) across live backends and picks the maximum—no ring table required.",
+            "actors": [
+              "Client",
+              "Stateless Router",
+              "Shard B (top)",
+              "Shard A (2nd)"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "GET /user/4821",
+                "note": "Router holds only the active node list [A, B, C]; scores H('4821', node)."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Forward to Shard B (score 0.89)",
+                "note": "Highest Random Weight selects Shard B; all routers agree without a ring."
+              },
+              {
+                "from": 2,
+                "to": 1,
+                "label": "Shard B times out / leaves pool",
+                "note": "Router removes B from its candidate list."
+              },
+              {
+                "from": 1,
+                "to": 3,
+                "label": "Fallback to Shard A (score 0.41)",
+                "note": "Keys mapped to A or C never move; only B's keys shift to their 2nd-highest node."
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "text": "Ring vs Rendezvous vs Jump Hash"
+        },
+        {
+          "type": "prose",
+          "text": "Rendezvous hashing shines when the node count `N` is small to moderate (say 5 to 200 cache shards or storage replicas) and you want **weighted routing** or **k-replication**: to store `k` replicas of a key, simply sort the scores and pick the top `k` nodes. The trade-off is CPU cost per lookup: scoring every node takes `O(N)` hashes per request instead of `O(log(V·N))` binary search on a virtual-node ring. When `N` grows into the thousands, either a hierarchical rendezvous tree or a hash ring keeps lookup latency constant."
+        },
+        {
+          "type": "comparison",
+          "caption": "Choosing a consistent partitioning algorithm",
+          "columns": [
+            "Algorithm",
+            "Lookup time",
+            "Memory / state",
+            "Arbitrary node names & weights"
+          ],
+          "rows": [
+            [
+              "Consistent hash ring (vnodes)",
+              "O(log(V·N))",
+              "O(V·N) sorted ring",
+              "Yes (more vnodes = higher weight)"
+            ],
+            [
+              "Rendezvous (HRW) hashing",
+              "O(N)",
+              "O(N) node list only",
+              "Yes (multiply or scale score by weight)"
+            ],
+            [
+              "Jump consistent hash",
+              "O(ln N)",
+              "O(1)",
+              "No (requires contiguous integer IDs 0..N−1)"
+            ]
+          ]
+        },
+        {
+          "type": "code",
+          "language": "typescript",
+          "code": "function fnv1a(input: string): number {\n  let hash = 0x811c9dc5;\n  for (let i = 0; i < input.length; i++) {\n    hash ^= input.charCodeAt(i);\n    hash = Math.imul(hash, 0x01000193);\n  }\n  return hash >>> 0;\n}\n\nexport function pickNode(key: string, nodes: string[]): string {\n  let bestNode = nodes[0];\n  let bestScore = -1;\n  for (const node of nodes) {\n    const score = fnv1a(`${key}:${node}`);\n    if (score > bestScore) {\n      bestScore = score;\n      bestNode = node;\n    }\n  }\n  return bestNode;\n}",
+          "caption": "A complete rendezvous router in ~15 lines: no ring, no virtual nodes, and built-in top-k ordering."
+        },
+        {
+          "type": "misconceptions",
+          "items": [
+            {
+              "myth": "Rendezvous hashing requires routers to share a sorted token ring.",
+              "reality": "Routers only need the set of live node identifiers. Order in the list does not matter because the maximum score is commutative."
+            },
+            {
+              "myth": "Adding a node in HRW reshuffles half the cluster.",
+              "reality": "Only 1/(N+1) of keys have a higher hash with the new node than with their previous winner; the rest stay put."
+            }
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "rh-q1",
+          "question": "In rendezvous hashing across 10 equally weighted nodes, roughly what fraction of keys move if 1 node crashes?",
+          "options": [
+            "About 50%",
+            "About 10% (1/10)",
+            "About 90%",
+            "0%—no keys ever move"
+          ],
+          "answer": 1,
+          "explanation": "Only keys whose highest score belonged to the crashed node (roughly 1/N = 10%) need a new home; all other keys still score the same surviving winner highest."
+        },
+        {
+          "type": "quiz",
+          "id": "rh-q2",
+          "question": "What is the main scaling limitation of plain rendezvous hashing compared to a virtual-node hash ring?",
+          "options": [
+            "It cannot handle string node names",
+            "Every key lookup evaluates H(key, node) for all N nodes, taking O(N) time",
+            "It cannot support replication",
+            "It requires ZooKeeper to assign token ranges"
+          ],
+          "answer": 1,
+          "explanation": "Because HRW scores every candidate node per lookup, CPU work grows linearly with N—making it ideal for dozens to hundreds of nodes, while rings or hierarchical HRW fit thousands."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Highest Random Weight (HRW)",
+              "definition": "Another name for rendezvous hashing: compute a deterministic pseudo-random weight for each (key, node) pair and route to the maximum."
+            },
+            {
+              "term": "Minimal disruption",
+              "definition": "The property that adding or removing a node moves only the mathematically minimum ~1/N fraction of keys."
+            },
+            {
+              "term": "Virtual nodes (vnodes)",
+              "definition": "Multiple ring positions assigned to one physical server in consistent hashing to smooth load variance."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sliding-window-maximum",
+      "title": "Sliding window maximum",
+      "summary": "Track the peak value inside a moving window of size k in O(n) time using a monotonic decreasing deque.",
+      "estimatedMinutes": 14,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "data-structures",
+        "coding-interviews"
+      ],
+      "learningObjectives": [
+        "Maintain a monotonic decreasing deque of candidate indices",
+        "Evict out-of-window indices from the front and dominated values from the back",
+        "Achieve O(n) total time where every element is pushed and popped at most once"
+      ],
+      "sources": [],
+      "type": "dsa",
+      "problem": {
+        "statement": "Implement `maxSlidingWindow(nums, k)` to return the maximum value in each contiguous subarray of length `k` as the window slides one position at a time from left to right.\n\nYou are given an integer array `nums` and an integer `k` (`1 ≤ k ≤ nums.length`). Return an array of length `nums.length - k + 1` where index `i` holds the maximum of `nums[i .. i + k - 1]`.",
+        "constraints": [
+          "1 ≤ nums.length ≤ 10⁵",
+          "-10⁴ ≤ nums[i] ≤ 10⁴",
+          "1 ≤ k ≤ nums.length"
+        ],
+        "examples": [
+          {
+            "input": "nums = [1,3,-1,-3,5,3,6,7], k = 3",
+            "output": "[3,3,5,5,6,7]",
+            "explanation": "Window maxima: [1,3,-1]→3, [3,-1,-3]→3, [-1,-3,5]→5, [-3,5,3]→5, [5,3,6]→6, [3,6,7]→7."
+          },
+          {
+            "input": "nums = [1], k = 1",
+            "output": "[1]",
+            "explanation": "Single-element window returns [1]."
+          },
+          {
+            "input": "nums = [9,8,7,6], k = 2",
+            "output": "[9,8,7]",
+            "explanation": "Each pair's maximum is its left element."
+          }
+        ],
+        "patterns": [
+          "Sliding Window",
+          "Monotonic Deque",
+          "Queue"
+        ],
+        "hints": [
+          "A brute-force scan takes O(n·k), and a max-heap takes O(n log k). Can we discard elements that can never be the maximum again?",
+          "If `nums[j] <= nums[i]` for `j < i`, then `nums[j]` will leave the window *earlier* than `nums[i]` and is never larger—so `nums[j]` can be popped immediately.",
+          "Store **indices** (not values) in a deque kept in strictly decreasing value order from front to back.",
+          "Before reading the front as the window max, check if `deque[front] <= i - k` and advance past expired indices."
+        ],
+        "functionName": "maxSlidingWindow",
+        "params": [
+          "nums",
+          "k"
+        ],
+        "starterCode": "function maxSlidingWindow(nums, k) {\n  // Your code here\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                1,
+                3,
+                -1,
+                -3,
+                5,
+                3,
+                6,
+                7
+              ],
+              3
+            ],
+            "expected": [
+              3,
+              3,
+              5,
+              5,
+              6,
+              7
+            ]
+          },
+          {
+            "args": [
+              [
+                1
+              ],
+              1
+            ],
+            "expected": [
+              1
+            ],
+            "label": "single element"
+          },
+          {
+            "args": [
+              [
+                9,
+                8,
+                7,
+                6
+              ],
+              2
+            ],
+            "expected": [
+              9,
+              8,
+              7
+            ],
+            "label": "strictly decreasing"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              5
+            ],
+            "expected": [
+              5
+            ],
+            "label": "k equals array length"
+          },
+          {
+            "args": [
+              [
+                -7,
+                -8,
+                7,
+                5,
+                7,
+                1,
+                6,
+                0
+              ],
+              4
+            ],
+            "expected": [
+              7,
+              7,
+              7,
+              7,
+              7
+            ],
+            "label": "duplicate maxima with negatives"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Maintain a monotonic decreasing deque of indices. At each index `i`, first advance past the front index if it has fallen out of the window (`<= i - k`). Next, pop any back indices whose values are `<= nums[i]`, because they are both older and no larger than `nums[i]` and can never become a future window maximum. Push `i`, and once `i >= k - 1`, record `nums[deque[head]]`.",
+        "code": "function maxSlidingWindow(nums, k) {\n  if (k <= 0 || nums.length === 0) return [];\n  const deque = [];\n  let head = 0;\n  const result = [];\n\n  for (let i = 0; i < nums.length; i++) {\n    if (head < deque.length && deque[head] <= i - k) {\n      head++;\n    }\n    while (deque.length > head && nums[deque[deque.length - 1]] <= nums[i]) {\n      deque.pop();\n    }\n    deque.push(i);\n    if (i >= k - 1) {\n      result.push(nums[deque[head]]);\n    }\n  }\n  return result;\n}",
+        "time": "O(n) — each index is pushed once and popped/skipped at most once",
+        "space": "O(k) active deque entries (O(n) if not compacting array with a head pointer)",
+        "alternatives": [
+          {
+            "name": "Max-heap with lazy deletion",
+            "time": "O(n log n)",
+            "space": "O(n)",
+            "note": "Simpler to reason about when you only have a priority queue, but slower by a log factor."
+          },
+          {
+            "name": "Block prefix/suffix max",
+            "time": "O(n)",
+            "space": "O(n)",
+            "note": "Splits the array into blocks of size k and precomputes left-to-right and right-to-left running maxima."
+          }
+        ],
+        "mistakes": [
+          "Storing values instead of indices in the deque, making it impossible to tell when the front element has slid out of the window.",
+          "Using `Array.shift()` in JavaScript inside the loop, which degrades worst-case complexity when `k` is large."
+        ]
+      }
+    },
+    {
+      "id": "cdc-outbox-pipeline",
+      "title": "Design a CDC & transactional outbox pipeline",
+      "summary": "Emit database state changes reliably into Kafka and downstream warehouses without dual-write races or lost events.",
+      "estimatedMinutes": 15,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "data-engineering",
+        "data-pipelines",
+        "event-streaming",
+        "databases",
+        "distributed-systems"
+      ],
+      "learningObjectives": [
+        "Eliminate dual-write inconsistency using the transactional outbox pattern",
+        "Stream committed changes from the WAL via Debezium-style CDC connectors",
+        "Handle at-least-once delivery with idempotent consumers and schema evolution"
+      ],
+      "sources": [],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a Change Data Capture (CDC) pipeline that reliably publishes order and payment mutations from an OLTP PostgreSQL database into Kafka topics and an analytical warehouse, with zero dual-write loss.",
+        "functional": [
+          "Guarantee every committed OLTP mutation produces a corresponding domain event",
+          "Preserve per-aggregate ordering (e.g. all events for `order_id` arrive in order)",
+          "Fan out events to both real-time microservices and an analytical lakehouse",
+          "Support schema evolution without breaking downstream consumers"
+        ],
+        "nonFunctional": [
+          "End-to-end CDC lag < 2 seconds p99 from commit to Kafka",
+          "Zero data loss on broker or connector restarts (at-least-once delivery)",
+          "Minimal write-path overhead on the primary OLTP database",
+          "Idempotent downstream ingestion so replays never double-count revenue"
+        ],
+        "capacity": {
+          "writesPerDay": 432000000,
+          "readWriteRatio": 2,
+          "bytesPerRecord": 512,
+          "retentionYears": 3,
+          "peakFactor": 4,
+          "note": "Assumptions: ~5,000 OLTP mutations/s avg (~432M/day, ~20k/s peak at 4×). At 512 B/event compressed, Kafka ingests ~221 GB/day raw (~660 GB/day with 3× replication). Outbox rows are pruned after WAL capture so the OLTP table stays small."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core outbox & CDC",
+            "description": "Services write domain rows and outbox events in one ACID transaction; CDC tails the WAL into Kafka."
+          },
+          {
+            "id": "scale",
+            "label": "Partitioning & schemas",
+            "description": "Events are keyed by aggregate ID and validated against a Schema Registry before landing in topics."
+          },
+          {
+            "id": "resilience",
+            "label": "Idempotency & replay",
+            "description": "Consumers deduplicate by event ID and dead-letter poison pills while warehouse sinks compact into Iceberg."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "app-service",
+            "label": "Order service",
+            "kind": "service",
+            "stage": "core",
+            "x": 4,
+            "y": 50,
+            "responsibility": "Executes business logic and commits domain + outbox rows together.",
+            "details": [
+              "Never calls Kafka directly on the request path (avoids dual-write races)."
+            ]
+          },
+          {
+            "id": "postgres-oltp",
+            "label": "PostgreSQL + WAL",
+            "kind": "database",
+            "stage": "core",
+            "x": 26,
+            "y": 50,
+            "responsibility": "Persists `orders` and `outbox_events` atomically and appends to the write-ahead log.",
+            "details": [
+              "Maintains a logical replication slot so CDC resumes from the exact LSN after a restart."
+            ]
+          },
+          {
+            "id": "cdc-connector",
+            "label": "CDC connector",
+            "kind": "worker",
+            "stage": "core",
+            "x": 48,
+            "y": 50,
+            "responsibility": "Reads committed WAL entries, unwraps outbox payloads, and produces to Kafka.",
+            "details": [
+              "Publishes with `aggregate_id` as the Kafka partition key to preserve per-entity order.",
+              "Stores last committed LSN offset in Kafka Connect internal topics."
+            ]
+          },
+          {
+            "id": "schema-registry",
+            "label": "Schema Registry",
+            "kind": "service",
+            "stage": "scale",
+            "x": 48,
+            "y": 18,
+            "responsibility": "Enforces backward/forward-compatible Avro or Protobuf event schemas.",
+            "details": [
+              "Rejects breaking field removals before bad payloads reach consumers."
+            ]
+          },
+          {
+            "id": "kafka-bus",
+            "label": "Kafka event bus",
+            "kind": "queue",
+            "stage": "core",
+            "x": 70,
+            "y": 50,
+            "responsibility": "Durable, partitioned log retaining events for 7+ days for fan-out and replay.",
+            "details": [
+              "Idempotent producer (`enable.idempotence=true`) prevents broker-retry duplicates."
+            ]
+          },
+          {
+            "id": "lakehouse-sink",
+            "label": "Warehouse / Iceberg sink",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 92,
+            "y": 28,
+            "responsibility": "Micro-batches events into partitioned Parquet/Iceberg tables, deduplicating by `event_id`.",
+            "details": [
+              "Runs periodic compaction and MERGE upserts for analytical queries."
+            ]
+          },
+          {
+            "id": "downstream-svc",
+            "label": "Downstream consumers",
+            "kind": "service",
+            "stage": "resilience",
+            "x": 92,
+            "y": 74,
+            "responsibility": "Notification, search-index, and billing consumers tracking `processed_event_ids`.",
+            "details": [
+              "Routes unparseable messages to a Dead Letter Queue (DLQ) without stalling partitions."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "app-service",
+            "to": "postgres-oltp"
+          },
+          {
+            "from": "postgres-oltp",
+            "to": "cdc-connector"
+          },
+          {
+            "from": "cdc-connector",
+            "to": "schema-registry"
+          },
+          {
+            "from": "cdc-connector",
+            "to": "kafka-bus"
+          },
+          {
+            "from": "kafka-bus",
+            "to": "lakehouse-sink"
+          },
+          {
+            "from": "kafka-bus",
+            "to": "downstream-svc"
+          }
+        ],
+        "flows": [
+          {
+            "id": "happy-path",
+            "label": "Atomic commit & stream",
+            "steps": [
+              {
+                "from": "app-service",
+                "to": "postgres-oltp",
+                "label": "BEGIN; INSERT orders; INSERT outbox_events; COMMIT"
+              },
+              {
+                "from": "postgres-oltp",
+                "to": "cdc-connector",
+                "label": "Stream WAL LSN change"
+              },
+              {
+                "from": "cdc-connector",
+                "to": "kafka-bus",
+                "label": "Produce(key=order_id, event_id=uuid)"
+              },
+              {
+                "from": "kafka-bus",
+                "to": "lakehouse-sink",
+                "label": "Batch append & deduplicate"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "wal-slot-bloat",
+            "label": "CDC connector down for hours",
+            "affected": [
+              "postgres-oltp",
+              "cdc-connector"
+            ],
+            "impact": "PostgreSQL retains unconsumed WAL segments on disk, risking disk exhaustion.",
+            "mitigation": "Alert on replication slot lag (`pg_replication_slots`), cap `max_slot_wal_keep_size`, and fall back to snapshot + backfill if needed."
+          },
+          {
+            "id": "duplicate-delivery",
+            "label": "Connector restarts before committing offset",
+            "affected": [
+              "cdc-connector",
+              "kafka-bus",
+              "downstream-svc"
+            ],
+            "impact": "Events between the last offset checkpoint and crash are re-published.",
+            "mitigation": "Treat CDC as at-least-once: include a deterministic `event_id` and deduplicate in every consumer and warehouse MERGE."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/v1/orders",
+            "description": "Creates an order and writes an `OrderCreated` row to `outbox_events` in the same DB transaction."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "outbox_events",
+            "note": "Append-only table inside the OLTP database; partitioned by day for fast `DROP PARTITION` cleanup.",
+            "fields": [
+              {
+                "name": "event_id",
+                "type": "uuid",
+                "note": "primary key used for consumer deduplication"
+              },
+              {
+                "name": "aggregate_id",
+                "type": "text",
+                "note": "Kafka partition key (e.g. order_id)"
+              },
+              {
+                "name": "event_type",
+                "type": "text",
+                "note": "versioned schema name"
+              },
+              {
+                "name": "payload",
+                "type": "jsonb / bytea",
+                "note": "serialized event body"
+              },
+              {
+                "name": "created_at",
+                "type": "timestamptz",
+                "note": "commit timestamp"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "wal-vs-polling",
+            "question": "How should the CDC worker read `outbox_events`?",
+            "options": [
+              {
+                "label": "Tail the database WAL via logical replication",
+                "verdict": "strong",
+                "feedback": "Sub-second latency, zero polling queries on the primary, and captures exact commit order."
+              },
+              {
+                "label": "Poll `SELECT * FROM outbox_events WHERE published = false` every second",
+                "verdict": "workable",
+                "feedback": "Simpler to deploy without replication slots, but adds index bloat and polling load at high QPS."
+              },
+              {
+                "label": "Publish to Kafka directly inside the HTTP handler after COMMIT",
+                "verdict": "weak",
+                "feedback": "Classic dual-write bug: if the process crashes after COMMIT and before Kafka ack, the event is lost forever."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Single-threaded WAL decoding per replication slot if one database handles >50k mutations/sec.",
+          "Hot Kafka partitions if one merchant generates 80% of all `order_id` traffic."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Dedicated `outbox_events` table over raw table-level CDC",
+            "pro": "Decouples public event contracts from internal OLTP schema refactors",
+            "con": "Requires one extra INSERT per write transaction and periodic partition pruning"
+          },
+          {
+            "choice": "At-least-once CDC + idempotent consumers over distributed 2PC",
+            "pro": "High throughput and availability without cross-system locks",
+            "con": "Every consumer must handle duplicate `event_id`s cleanly"
+          }
+        ],
+        "interviewPoints": [
+          "Explain why dual-writing DB + Kafka in application code always fails under partial crashes.",
+          "Contrast WAL-based CDC with polling-based outbox workers.",
+          "Always mention replication-slot WAL retention monitoring and consumer idempotency."
+        ]
+      }
+    },
+    {
+      "id": "continuous-batching-paged-attention",
+      "title": "Continuous batching and PagedAttention in LLM serving",
+      "summary": "Static batching wastes GPU cycles waiting for the longest sequence to finish, while contiguous KV allocation fragments VRAM. Iteration-level scheduling and paged KV blocks fix both.",
+      "estimatedMinutes": 6,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "model-serving",
+        "gpu-computing",
+        "ai-engineering"
+      ],
+      "learningObjectives": [
+        "Explain why static batching underutilizes GPUs on variable-length LLM outputs",
+        "Describe how iteration-level (continuous) batching swaps finished requests at every token step",
+        "Understand how PagedAttention eliminates external KV-cache fragmentation"
+      ],
+      "sources": [
+        {
+          "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+          "url": "https://arxiv.org/abs/2309.06180",
+          "publisher": "SOSP 2023 (Kwon et al.)",
+          "publishedAt": null
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · AI Infrastructure",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "In Edition 3 we saw that LLM **decode** is bound by HBM memory bandwidth: reading model weights for a batch of 32 requests takes almost the same time as reading them for 1 request. To amortize those weight reads, serving engines want large batches—but two classic bottlenecks get in the way.\n\nFirst, **static batching** waits until every request in a batch hits an end-of-sequence token before admitting new work. If request A finishes at 40 tokens and request B runs to 900 tokens, A's slot sits idle for 860 steps. **Continuous (iteration-level) batching** schedules at the *single-token* boundary: as soon as request A finishes on step `t`, a waiting request enters the batch on step `t + 1`."
+        },
+        {
+          "type": "comparison",
+          "caption": "Why memory and scheduling must be solved together",
+          "columns": [
+            "Bottleneck",
+            "Naive approach",
+            "Modern serving fix",
+            "Key win"
+          ],
+          "rows": [
+            [
+              "Variable output lengths",
+              "Static batching (pad to max length)",
+              "Continuous batching (per-step scheduling)",
+              "Eliminates idle tail slots"
+            ],
+            [
+              "Unknown KV cache size",
+              "Pre-allocate contiguous max-context buffer",
+              "PagedAttention (fixed-size KV blocks + page table)",
+              "Near-zero VRAM fragmentation; higher batch size"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "analogy",
+          "title": "Virtual memory for the KV cache",
+          "text": "Just as an OS kernel maps non-contiguous physical RAM pages into a contiguous virtual address space via a page table, **PagedAttention** splits each request's KV cache into small fixed-size blocks (e.g. 16 tokens) allocated on demand—and lets prompts with a shared system prefix share the same read-only physical blocks via copy-on-write."
+        },
+        {
+          "type": "prose",
+          "text": "Eliminating internal and external KV fragmentation does more than save gigabytes of HBM: because KV memory is the cap on concurrent sequences, freeing wasted memory directly increases the maximum batch size—raising decode throughput without adding GPUs."
+        },
+        {
+          "type": "quiz",
+          "id": "cb-q1",
+          "question": "How does PagedAttention enable larger decode batch sizes on the same GPU?",
+          "options": [
+            "It compresses model weights to 1-bit precision",
+            "It allocates KV cache in small fixed-size blocks on demand, avoiding huge pre-allocated contiguous buffers",
+            "It moves the entire KV cache to disk between tokens",
+            "It forces all requests to generate the exact same number of tokens"
+          ],
+          "answer": 1,
+          "explanation": "By removing contiguous pre-allocation and external fragmentation, PagedAttention packs far more active sequences into the same HBM budget."
+        }
+      ]
+    },
+    {
+      "id": "post-quantum-key-exchange",
+      "title": "Post-quantum key exchange: how hybrid ML-KEM protects TLS",
+      "summary": "To defeat 'harvest now, decrypt later' attacks before cryptographically relevant quantum computers arrive, production networks are deploying hybrid X25519 + ML-KEM key exchange.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "security",
+        "networking",
+        "cloud",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [
+        "Explain the 'harvest now, decrypt later' threat model for encrypted traffic",
+        "Understand why TLS combines classical X25519 with post-quantum ML-KEM in a hybrid handshake",
+        "Identify the practical packet-size and MTU trade-offs of post-quantum key shares"
+      ],
+      "sources": [
+        {
+          "title": "Securing internet commerce with post-quantum cryptography (PQC)",
+          "url": "https://stripe.com/blog/pqc",
+          "publisher": "Stripe Blog",
+          "publishedAt": "2026-12-03"
+        }
+      ],
+      "type": "brief",
+      "kicker": "Engineering Brief · Security & Networking",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Even if a cryptographically relevant quantum computer is years away, encrypted traffic recorded today can be stored and decrypted later once Shor's algorithm breaks classical Diffie-Hellman and RSA. That **harvest now, decrypt later** threat is why edge providers, payment processors, and VPNs are upgrading TLS key exchange right now.\n\nInstead of betting everything on a brand-new primitive overnight, modern TLS 1.3 uses a **hybrid key exchange** (such as `X25519MLKEM768`): the client and server perform both classical elliptic-curve ECDH (`X25519`) and NIST-standardized lattice-based **ML-KEM** (`Kyber`), then combine both shared secrets into the session key."
+        },
+        {
+          "type": "comparison",
+          "caption": "Classical vs hybrid post-quantum TLS 1.3 key exchange",
+          "columns": [
+            "Property",
+            "X25519 only",
+            "Hybrid X25519 + ML-KEM-768"
+          ],
+          "rows": [
+            [
+              "Security guarantee",
+              "Broken by future quantum computers",
+              "Secure as long as *either* X25519 or ML-KEM holds"
+            ],
+            [
+              "Client public key share",
+              "32 bytes",
+              "1,216 bytes (32 + 1,184)"
+            ],
+            [
+              "TLS ClientHello MTU impact",
+              "Fits easily in 1 TCP packet",
+              "Near/above ~1,400 B; can span 2 packets if extensions are large"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "note",
+          "title": "Why middleboxes sometimes choke",
+          "text": "Because an `ML-KEM-768` public key is 1,184 bytes, adding it to a TLS `ClientHello` can push the handshake across a second TCP segment—exposing bugs in legacy firewalls that assumed `ClientHello` always fits in a single packet."
+        },
+        {
+          "type": "quiz",
+          "id": "pq-q1",
+          "question": "Why do production TLS deployments use a *hybrid* (X25519 + ML-KEM) key exchange instead of pure ML-KEM?",
+          "options": [
+            "Hybrid keys are smaller than X25519 alone",
+            "The session stays secure as long as at least one of the two algorithms remains unbroken",
+            "ML-KEM cannot encrypt HTTP headers without X25519",
+            "Hybrid mode disables TLS certificates"
+          ],
+          "answer": 1,
+          "explanation": "Combining classical and post-quantum shared secrets ensures security against both future quantum attacks and any unexpected cryptanalysis of the newer lattice scheme."
+        }
+      ]
+    },
+    {
+      "id": "radar-meta-long-memory",
+      "title": "Meta Long Memory Search Modeling for ads recommendations",
+      "summary": "Engineering at Meta adapts RAG-style indexed retrieval to scale long-horizon user engagement history in ads recommendation models.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-engineering",
+        "vector-search",
+        "machine-learning",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Meta Long Memory Search Modeling: How Meta Is Scaling Extended History Context for Ads Recommendation Modeling",
+          "url": "https://engineering.fb.com/2026/12/04/ml-applications/meta-long-memory-search",
+          "publisher": "Engineering at Meta",
+          "publishedAt": "2026-12-04"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Recommendation models face the same context-length wall as LLMs: scanning years of raw user actions on every inference is too slow, so indexing history like a retrieval store unlocks long-term context within tight serving budgets.",
+      "takeaways": [
+        "Treats extended user engagement history as an indexed set queried via RAG-inspired retrieval.",
+        "Adapts LLM retrieval techniques to high-QPS ads ranking pipelines.",
+        "Shows convergence between recommendation systems and vector/memory retrieval architectures."
+      ],
+      "relatedConcepts": [
+        "Retrieval-augmented generation",
+        "Vector search",
+        "Recommendation systems"
+      ]
+    },
+    {
+      "id": "radar-pg-kpart",
+      "title": "pg_kpart 2.0: Guarding PostgreSQL against unpruned partition scans",
+      "summary": "PostgreSQL extension pg_kpart 2.0 blocks queries on partitioned tables that omit a usable predicate on the partition key.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "databases",
+        "sql",
+        "data-engineering",
+        "data-warehousing"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "pg_kpart version 2.0 released",
+          "url": "https://postgresql.org/about/news/pg_kpart-version-20-released-3461",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-04"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "A single missing `WHERE` or `JOIN` filter on a partition key can quietly fan out across hundreds of partitions and saturate I/O—enforcing partition pruning at query time turns a silent outage into an immediate error.",
+      "takeaways": [
+        "Rejects queries that would scan every partition of a partitioned table.",
+        "Catches accidental full-hierarchy scans from missing partition-key predicates.",
+        "Useful safety guardrail for multi-terabyte analytical and outbox tables in PostgreSQL."
+      ],
+      "relatedConcepts": [
+        "Partition pruning",
+        "Query optimization",
+        "PostgreSQL"
+      ]
+    },
+    {
+      "id": "radar-xpool-kv",
+      "title": "XPool: Zero-redundancy multi-tier KV pool for sparse-attention LLMs",
+      "summary": "An arXiv cs.DC paper proposes eliminating duplicate GPU/host KV cache copies when serving long-context sparse-attention models.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "llm-inference",
+        "inference-optimization",
+        "gpu-computing",
+        "distributed-systems"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "XPool: A Zero-Redundancy, Near-Zero-Overhead Multi-Tier KV Pool for Sparse-Attention LLM Serving",
+          "url": "https://arxiv.org/abs/2612.05921",
+          "publisher": "arXiv cs.DC (Distributed Computing)",
+          "publishedAt": "2026-12-04"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Even sparse attention must retain full KV history, exhausting GPU HBM before compute saturates; avoiding duplicate host-DRAM copies stretches total KV capacity across memory tiers.",
+      "takeaways": [
+        "Identifies duplication waste in conventional GPU-as-Cache host-backed KV offloaders.",
+        "Proposes a zero-redundancy multi-tier KV pool tailored to sparse-attention decoding.",
+        "Highlights how HBM-vs-DRAM capacity ratios shape modern inference memory hierarchies."
+      ],
+      "relatedConcepts": [
+        "KV cache",
+        "Sparse attention",
+        "Memory tiering"
+      ]
+    },
+    {
+      "id": "radar-cloudflare-pqc",
+      "title": "Project Quantum Leap: Cloudflare's 2027 post-quantum roadmap",
+      "summary": "Cloudflare announces its plan to make its entire edge platform and services fully post-quantum by 2027.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "security",
+        "networking",
+        "cloud"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Project Quantum Leap: Cloudflare will be fully post-quantum in 2027",
+          "url": "https://blog.cloudflare.com/project-quantum-leap",
+          "publisher": "Cloudflare Blog",
+          "publishedAt": "2026-12-03"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Post-quantum migration is moving from experimental key-exchange flags to end-to-end platform deadlines across edge proxies, internal tunnels, and origin connections.",
+      "takeaways": [
+        "Sets a concrete 2027 target for full post-quantum coverage across Cloudflare's stack.",
+        "Covers not just client-to-edge TLS but broader infrastructure cryptography.",
+        "Signals that ecosystem tooling and middleboxes are rapidly maturing for PQC."
+      ],
+      "relatedConcepts": [
+        "Post-quantum cryptography",
+        "TLS 1.3",
+        "Edge networking"
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "title": "Complexity Race",
+      "summary": "Compare Big-O time and space complexities under a timer.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "algorithms",
+        "coding-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "complexity-race",
+      "rounds": 8
+    },
+    {
+      "id": "game-pattern",
+      "title": "Pattern Lock",
+      "summary": "Spot the hidden rule in number and symbol sequences.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "logic",
+        "mathematics",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "pattern-lock",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Speculative decoding: drafting fast tokens without losing exact distribution",
+      "track": "llm-inference"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Write-ahead logs (WAL) and ARIES-style crash recovery",
+      "track": "databases"
+    },
+    {
+      "when": "Later this week",
+      "topic": "Bloom filters and LSM-tree read amplification",
+      "track": "data-engineering"
+    }
+  ]
+}
