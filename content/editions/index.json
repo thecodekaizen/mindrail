@@ -2,6 +2,184 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-09",
+      "editionNumber": 8,
+      "headline": "Slice, suspect, bisect",
+      "theme": "Debugging as a search problem: narrowing the blast radius in services, LLM serving and data pipelines",
+      "tracks": [
+        "distributed-systems",
+        "data-quality",
+        "llm-inference",
+        "dsa",
+        "networking",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/09/edition.json",
+      "sections": [
+        {
+          "id": "systematic-debugging",
+          "type": "concept",
+          "title": "Systematic debugging: slice, hypothesize, bisect",
+          "tags": [
+            "backend",
+            "distributed-systems",
+            "critical-thinking",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "pipeline-waves",
+          "type": "dsa",
+          "title": "Minimum waves to run a dependency pipeline",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-pipelines"
+          ]
+        },
+        {
+          "id": "data-quality-gate-lineage",
+          "type": "system-design",
+          "title": "Design a data-quality gate with lineage for a warehouse",
+          "tags": [
+            "data-quality",
+            "data-pipelines",
+            "data-warehousing",
+            "system-design",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "tail-latency-percentiles",
+          "type": "brief",
+          "title": "You can't average p99s, and fan-out makes the tail normal",
+          "tags": [
+            "distributed-systems",
+            "backend",
+            "system-design-interviews",
+            "ai-observability"
+          ]
+        },
+        {
+          "id": "read-your-writes-replication-lag",
+          "type": "brief",
+          "title": "The 'lost update' that's really replication lag",
+          "tags": [
+            "databases",
+            "distributed-systems",
+            "backend"
+          ]
+        },
+        {
+          "id": "schema-evolution-compatibility",
+          "type": "brief",
+          "title": "Schema evolution: backward vs forward compatibility",
+          "tags": [
+            "data-modeling",
+            "data-quality",
+            "event-streaming",
+            "api-design"
+          ]
+        },
+        {
+          "id": "radar-linux-reuseport-hijack",
+          "type": "tech-radar",
+          "title": "Unprivileged TCP port hijack on Linux since 4.11 (SO_REUSEPORT)",
+          "tags": [
+            "security",
+            "networking",
+            "operating-systems"
+          ]
+        },
+        {
+          "id": "radar-pgpool-48-beta",
+          "type": "tech-radar",
+          "title": "Pgpool-II 4.8 beta1: write-aware load balancing and external replication-delay checks",
+          "tags": [
+            "databases",
+            "distributed-systems",
+            "open-source"
+          ]
+        },
+        {
+          "id": "radar-cohere-transcribe-2",
+          "type": "tech-radar",
+          "title": "Cohere Transcribe 2: open-weight speech recognition, with a 450M nano model",
+          "tags": [
+            "model-serving",
+            "machine-learning",
+            "open-source",
+            "inference-optimization"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: ten problems, constraints first",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition",
+            "algorithms"
+          ]
+        },
+        {
+          "id": "drill-network-symptoms",
+          "type": "drill",
+          "title": "Read the network symptom: six connection failures",
+          "tags": [
+            "networking",
+            "operating-systems",
+            "security",
+            "cs-fundamentals"
+          ]
+        },
+        {
+          "id": "scenario-debug-ttft-regression",
+          "type": "scenario",
+          "title": "p99 time-to-first-token tripled and nobody deployed anything risky",
+          "tags": [
+            "llm-inference",
+            "model-serving",
+            "ai-observability",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: debugging, DAGs, tails and earlier numbers",
+          "tags": [
+            "pattern-recognition",
+            "coding-interviews",
+            "system-design-interviews",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "binary-sprint"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "pattern-recognition",
+            "logic"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-08",
       "editionNumber": 7,
       "headline": "Agree on the log, fuse the search",
