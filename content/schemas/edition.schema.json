@@ -127,6 +127,20 @@
                   "additionalProperties": false
                 }
               },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -641,6 +655,20 @@
                   "additionalProperties": false
                 }
               },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
               "type": {
                 "type": "string",
                 "const": "dsa"
@@ -1027,6 +1055,20 @@
                     "publishedAt"
                   ],
                   "additionalProperties": false
+                }
+              },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
                 }
               },
               "type": {
@@ -1550,6 +1592,20 @@
                   "additionalProperties": false
                 }
               },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
               "type": {
                 "type": "string",
                 "const": "tech-radar"
@@ -1671,6 +1727,20 @@
                   "additionalProperties": false
                 }
               },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
               "type": {
                 "type": "string",
                 "const": "game"
@@ -1778,6 +1848,20 @@
                     "publishedAt"
                   ],
                   "additionalProperties": false
+                }
+              },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
                 }
               },
               "type": {
@@ -1947,6 +2031,20 @@
                     "publishedAt"
                   ],
                   "additionalProperties": false
+                }
+              },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
                 }
               },
               "type": {
@@ -2156,6 +2254,20 @@
                   "additionalProperties": false
                 }
               },
+              "conceptIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
+              "objectiveIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$"
+                }
+              },
               "type": {
                 "type": "string",
                 "const": "cards"
@@ -2234,6 +2346,13 @@
           "track"
         ],
         "additionalProperties": false
+      }
+    },
+    "buildsOn": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
       }
     }
   },

@@ -1,0 +1,594 @@
+{
+  "version": "1",
+  "tracks": [
+    { "id": "core", "title": "Engineering core", "description": "DSA, systems, data, backend, distributed systems, reliability and communication every target role draws on.", "priority": 1, "status": "active" },
+    { "id": "applied-ai", "title": "Applied AI Engineer", "description": "Building LLM features that work in production: retrieval, tools, structured output, evals, guardrails, routing.", "priority": 2, "status": "active" },
+    { "id": "fde", "title": "Forward Deployed Engineer", "description": "Shipping inside a customer's systems: discovery, integration, debugging unfamiliar code, data boundaries.", "priority": 3, "status": "active" },
+    { "id": "backend-senior", "title": "Senior / Staff Backend", "description": "Depth in storage, concurrency, distributed systems and design interviews.", "priority": 4, "status": "active" },
+    { "id": "ai-infra", "title": "AI Infrastructure", "description": "Serving models efficiently: KV cache, batching, prefill and decode, disaggregation.", "priority": 5, "status": "planned" }
+  ],
+  "paths": [
+    {
+      "id": "backend-to-applied-ai",
+      "title": "Backend foundations → Applied AI / FDE",
+      "description": "The recommended path: firm up the backend and distributed-systems core, then build Applied AI and FDE skills on top of it.",
+      "trackIds": ["core", "backend-senior", "applied-ai", "fde"],
+      "assumes": [],
+      "conceptIds": [
+        "dsa-complexity", "dsa-hashing", "dsa-two-pointers", "dsa-sliding-window", "dsa-binary-search", "dsa-heaps-top-k",
+        "dsa-intervals", "dsa-trees-graphs", "net-tcp", "net-http-tls", "be-api-design", "be-caching", "dsa-data-structure-design",
+        "os-threads-processes", "os-concurrency-primitives", "db-indexes-btree", "db-transactions-isolation", "db-wal-recovery",
+        "be-idempotency", "be-queues-async", "be-backpressure", "be-rate-limiting", "rel-timeouts-retries", "rel-observability",
+        "rel-debugging-method", "ds-partitioning", "ds-consistent-hashing", "ds-replication", "ds-consensus-raft", "ds-cdc-outbox",
+        "sd-estimation", "sd-interview-framework", "comm-tradeoffs",
+        "ai-llm-fundamentals", "ai-embeddings-vector-search", "ai-hybrid-search", "ai-rag-architecture", "ai-structured-output-tools",
+        "ai-evals", "ai-guardrails-injection", "ai-model-routing", "aiinf-kv-cache",
+        "fde-discovery", "fde-integration-debugging", "fde-data-boundaries"
+      ]
+    }
+  ],
+  "concepts": [
+    {
+      "id": "dsa-complexity", "title": "Time and space complexity", "domain": "dsa", "difficulty": 1,
+      "summary": "Big-O as a model of how work grows with input size, and how constraints like n ≤ 10^5 point to the target complexity.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "dsa-complexity-analyse", "verb": "analyse", "statement": "State the time and space complexity of a solution and justify the dominant term." },
+        { "id": "dsa-complexity-estimate", "verb": "estimate", "statement": "Infer the acceptable complexity class from the input constraints before choosing an approach." }
+      ],
+      "interview": "high", "production": "medium", "related": [], "patterns": []
+    },
+    {
+      "id": "dsa-hashing", "title": "Hash maps and sets", "domain": "dsa", "difficulty": 1,
+      "summary": "Expected O(1) lookup by key; trades memory for time to turn nested scans into a single pass.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-hashing-apply", "verb": "apply", "statement": "Replace a nested search with a hash map of seen values or counts." },
+        { "id": "dsa-hashing-explain", "verb": "explain", "statement": "Explain why hash lookups are expected O(1) and what makes them degrade." }
+      ],
+      "interview": "high", "production": "high", "related": ["db-bloom-filters"], "patterns": ["hashing", "prefix-sum"]
+    },
+    {
+      "id": "dsa-two-pointers", "title": "Two pointers", "domain": "dsa", "difficulty": 2,
+      "summary": "Moving two indices through a sorted array or list so each step discards candidates, giving linear scans.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-two-pointers-recognise", "verb": "recall", "statement": "Recognise the signals (sorted input, pair or partition, in-place) that suggest two pointers." },
+        { "id": "dsa-two-pointers-implement", "verb": "implement", "statement": "Implement a two-pointer scan and state the invariant each move preserves." }
+      ],
+      "interview": "high", "production": "low", "related": ["dsa-sliding-window"], "patterns": ["two-pointers", "linked-list-pointers"]
+    },
+    {
+      "id": "dsa-sliding-window", "title": "Sliding window", "domain": "dsa", "difficulty": 2,
+      "summary": "A contiguous window that grows on the right and shrinks on the left while maintaining a validity condition.",
+      "prerequisites": ["dsa-two-pointers", "dsa-hashing"],
+      "objectives": [
+        { "id": "dsa-sliding-window-apply", "verb": "apply", "statement": "Solve a longest or shortest contiguous-subarray problem with a variable window." },
+        { "id": "dsa-sliding-window-limits", "verb": "explain", "statement": "Explain why negative values break the shrink condition and when prefix sums are needed instead." }
+      ],
+      "interview": "high", "production": "medium", "related": ["be-rate-limiting"], "patterns": ["sliding-window"]
+    },
+    {
+      "id": "dsa-binary-search", "title": "Binary search and search on the answer", "domain": "dsa", "difficulty": 2,
+      "summary": "Halving a monotonic search space, whether it is a sorted array or a range of candidate answers checked by a predicate.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-binary-search-monotonic", "verb": "explain", "statement": "Identify the monotonic predicate that makes a problem binary-searchable." },
+        { "id": "dsa-binary-search-implement", "verb": "implement", "statement": "Write a boundary-correct binary search without off-by-one errors." }
+      ],
+      "interview": "high", "production": "medium", "related": [], "patterns": ["binary-search", "binary-search-on-answer"]
+    },
+    {
+      "id": "dsa-heaps-top-k", "title": "Heaps and top-k", "domain": "dsa", "difficulty": 2,
+      "summary": "A priority queue keeps the best k items or the next event in O(log n) per operation.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-heaps-top-k-apply", "verb": "apply", "statement": "Use a size-k heap to find the top k elements in O(n log k)." },
+        { "id": "dsa-heaps-top-k-compare", "verb": "compare", "statement": "Compare heap, sort and bucket approaches for top-k by time and memory." }
+      ],
+      "interview": "high", "production": "medium", "related": ["dsa-greedy"], "patterns": ["heap-top-k"]
+    },
+    {
+      "id": "dsa-monotonic-deque", "title": "Monotonic stack and deque", "domain": "dsa", "difficulty": 3,
+      "summary": "Keeping candidates in sorted order and evicting dominated ones gives next-greater and window-maximum answers in linear time.",
+      "prerequisites": ["dsa-sliding-window"],
+      "objectives": [
+        { "id": "dsa-monotonic-deque-apply", "verb": "apply", "statement": "Compute sliding-window maxima with a monotonic deque in O(n)." },
+        { "id": "dsa-monotonic-deque-explain", "verb": "explain", "statement": "Explain why each element is pushed and popped at most once." }
+      ],
+      "interview": "high", "production": "low", "related": [], "patterns": ["monotonic-stack"]
+    },
+    {
+      "id": "dsa-intervals", "title": "Interval problems", "domain": "dsa", "difficulty": 2,
+      "summary": "Sorting by start (or end) turns overlap, merge and scheduling questions into one linear sweep.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-intervals-merge", "verb": "implement", "statement": "Merge overlapping intervals after sorting, handling touching endpoints deliberately." },
+        { "id": "dsa-intervals-sort-key", "verb": "explain", "statement": "Explain when to sort by start versus by end time." }
+      ],
+      "interview": "high", "production": "medium", "related": ["dsa-greedy"], "patterns": ["intervals"]
+    },
+    {
+      "id": "dsa-greedy", "title": "Greedy choice", "domain": "dsa", "difficulty": 3,
+      "summary": "Making the locally best choice works only when an exchange argument shows it never hurts the optimum.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-greedy-justify", "verb": "explain", "statement": "Justify a greedy choice with an exchange argument, or show a counterexample." }
+      ],
+      "interview": "medium", "production": "low", "related": ["dsa-intervals", "dsa-dynamic-programming"], "patterns": ["greedy"]
+    },
+    {
+      "id": "dsa-trees-graphs", "title": "Tree and graph traversal", "domain": "dsa", "difficulty": 2,
+      "summary": "DFS and BFS over trees, grids and graphs; BFS gives shortest paths in unweighted graphs.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-trees-graphs-choose", "verb": "compare", "statement": "Choose between BFS and DFS from what the problem asks for." },
+        { "id": "dsa-trees-graphs-implement", "verb": "implement", "statement": "Traverse a grid or adjacency list without revisiting nodes." }
+      ],
+      "interview": "high", "production": "medium", "related": ["dsa-topological-sort"], "patterns": ["tree-traversal", "graph-bfs-dfs", "shortest-path", "union-find"]
+    },
+    {
+      "id": "dsa-topological-sort", "title": "Topological sort", "domain": "dsa", "difficulty": 3,
+      "summary": "Ordering a DAG so every edge points forward; detects cycles in dependency graphs.",
+      "prerequisites": ["dsa-trees-graphs"],
+      "objectives": [
+        { "id": "dsa-topological-sort-apply", "verb": "apply", "statement": "Order tasks with dependencies using Kahn's algorithm and detect a cycle." }
+      ],
+      "interview": "medium", "production": "medium", "related": [], "patterns": ["topological-sort"]
+    },
+    {
+      "id": "dsa-dynamic-programming", "title": "Dynamic programming", "domain": "dsa", "difficulty": 3,
+      "summary": "Defining a state and recurrence so overlapping subproblems are solved once.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "dsa-dp-state", "verb": "design", "statement": "Define the DP state and recurrence before writing code." },
+        { "id": "dsa-dp-recognise", "verb": "recall", "statement": "Recognise optimal-substructure signals (count ways, min cost, choose or skip)." }
+      ],
+      "interview": "high", "production": "low", "related": ["dsa-greedy"], "patterns": ["dp-1d", "dp-2d", "dp-knapsack", "dp-interval", "backtracking"]
+    },
+    {
+      "id": "dsa-data-structure-design", "title": "Designing a data structure", "domain": "dsa", "difficulty": 3,
+      "summary": "Combining structures, such as a hash map with a doubly linked list for an LRU cache, so every operation meets its complexity target.",
+      "prerequisites": ["dsa-hashing", "dsa-two-pointers"],
+      "objectives": [
+        { "id": "dsa-ds-design-implement", "verb": "implement", "statement": "Implement an LRU cache with O(1) get and put." },
+        { "id": "dsa-ds-design-justify", "verb": "explain", "statement": "Explain which structure serves each operation and why." }
+      ],
+      "interview": "high", "production": "medium", "related": ["be-caching"], "patterns": ["design-data-structure", "trie"]
+    },
+    {
+      "id": "os-threads-processes", "title": "Processes, threads and scheduling", "domain": "os-concurrency", "difficulty": 2,
+      "summary": "Isolation versus shared memory, context switches, and why blocking I/O shapes server concurrency models.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "os-threads-processes-compare", "verb": "compare", "statement": "Compare processes, threads and event loops for an I/O-bound server." }
+      ],
+      "interview": "medium", "production": "high", "related": ["os-concurrency-primitives"], "patterns": []
+    },
+    {
+      "id": "os-concurrency-primitives", "title": "Races, locks and atomics", "domain": "os-concurrency", "difficulty": 3,
+      "summary": "Data races, critical sections, deadlock conditions and when compare-and-swap beats a lock.",
+      "prerequisites": ["os-threads-processes"],
+      "objectives": [
+        { "id": "os-concurrency-debug", "verb": "debug", "statement": "Find the race in a read-modify-write sequence and fix it." },
+        { "id": "os-concurrency-deadlock", "verb": "explain", "statement": "State the four deadlock conditions and break one of them." }
+      ],
+      "interview": "medium", "production": "high", "related": ["db-transactions-isolation"], "patterns": []
+    },
+    {
+      "id": "net-tcp", "title": "TCP connections", "domain": "networking", "difficulty": 2,
+      "summary": "Handshake, ordered reliable delivery, flow and congestion control, and what a connection costs.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "net-tcp-handshake", "verb": "explain", "statement": "Walk through the three-way handshake and what each side knows after it." },
+        { "id": "net-tcp-costs", "verb": "analyse", "statement": "Explain why connection reuse and pooling matter for latency." }
+      ],
+      "interview": "medium", "production": "high", "related": ["net-http-tls"], "patterns": []
+    },
+    {
+      "id": "net-http-tls", "title": "HTTP and TLS", "domain": "networking", "difficulty": 2,
+      "summary": "Request semantics, caching headers, keep-alive and multiplexing, and how TLS key exchange authenticates and encrypts.",
+      "prerequisites": ["net-tcp"],
+      "objectives": [
+        { "id": "net-http-tls-handshake", "verb": "explain", "statement": "Explain what the TLS handshake establishes and where post-quantum key exchange changes it." },
+        { "id": "net-http-semantics", "verb": "recall", "statement": "State which HTTP methods are safe and idempotent." }
+      ],
+      "interview": "medium", "production": "high", "related": ["be-api-design"], "patterns": ["cdn"]
+    },
+    {
+      "id": "db-indexes-btree", "title": "Indexes and B-trees", "domain": "databases", "difficulty": 2,
+      "summary": "How B-tree indexes turn scans into seeks, what composite index order means, and the write cost of every index.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "db-indexes-choose", "verb": "design", "statement": "Choose a composite index for a query and explain column order." },
+        { "id": "db-indexes-cost", "verb": "analyse", "statement": "Estimate the write amplification extra indexes add." }
+      ],
+      "interview": "high", "production": "high", "related": ["db-lsm-trees"], "patterns": []
+    },
+    {
+      "id": "db-transactions-isolation", "title": "Transactions and isolation levels", "domain": "databases", "difficulty": 3,
+      "summary": "ACID, the anomalies each isolation level permits, and how MVCC and locking implement them.",
+      "prerequisites": ["os-concurrency-primitives"],
+      "objectives": [
+        { "id": "db-isolation-anomalies", "verb": "explain", "statement": "Name the anomaly a given isolation level allows, with an example." },
+        { "id": "db-isolation-choose", "verb": "apply", "statement": "Choose an isolation level or explicit lock for a double-booking bug." }
+      ],
+      "interview": "high", "production": "high", "related": ["be-idempotency"], "patterns": []
+    },
+    {
+      "id": "db-wal-recovery", "title": "Write-ahead logging and recovery", "domain": "databases", "difficulty": 3,
+      "summary": "Logging changes before applying them so a crash can be redone or undone; the basis of replication and CDC.",
+      "prerequisites": ["db-transactions-isolation"],
+      "objectives": [
+        { "id": "db-wal-explain", "verb": "explain", "statement": "Explain why the log is written before the data page and what fsync guarantees." }
+      ],
+      "interview": "medium", "production": "high", "related": ["ds-replication", "ds-cdc-outbox"], "patterns": []
+    },
+    {
+      "id": "db-lsm-trees", "title": "LSM-tree storage engines", "domain": "databases", "difficulty": 4,
+      "summary": "Buffering writes in memory and flushing sorted runs, then compacting; fast writes paid for with read and space amplification.",
+      "prerequisites": ["db-indexes-btree", "db-wal-recovery"],
+      "objectives": [
+        { "id": "db-lsm-compare", "verb": "compare", "statement": "Compare LSM trees and B-trees on read, write and space amplification." },
+        { "id": "db-lsm-reads", "verb": "explain", "statement": "Explain how bloom filters and compaction keep LSM reads affordable." }
+      ],
+      "interview": "medium", "production": "medium", "related": ["db-bloom-filters"], "patterns": []
+    },
+    {
+      "id": "db-bloom-filters", "title": "Bloom filters", "domain": "databases", "difficulty": 3,
+      "summary": "A bit array with k hashes that answers 'definitely not' or 'maybe', trading a tunable false-positive rate for tiny memory.",
+      "prerequisites": ["dsa-hashing"],
+      "objectives": [
+        { "id": "db-bloom-explain", "verb": "explain", "statement": "Explain why a bloom filter has false positives but no false negatives." },
+        { "id": "db-bloom-apply", "verb": "apply", "statement": "Place a bloom filter to skip disk reads and size it for a target error rate." }
+      ],
+      "interview": "medium", "production": "medium", "related": ["db-lsm-trees"], "patterns": []
+    },
+    {
+      "id": "db-columnar-olap", "title": "Columnar storage and OLAP", "domain": "databases", "difficulty": 3,
+      "summary": "Storing columns together for compression and vectorised scans; predicate pushdown and precomputed views for analytics.",
+      "prerequisites": ["db-indexes-btree"],
+      "objectives": [
+        { "id": "db-columnar-compare", "verb": "compare", "statement": "Explain when a columnar store beats a row store, and the reverse." },
+        { "id": "db-columnar-pushdown", "verb": "explain", "statement": "Explain how predicate pushdown and zone maps skip data." }
+      ],
+      "interview": "medium", "production": "high", "related": [], "patterns": ["denormalization"]
+    },
+    {
+      "id": "be-api-design", "title": "API design", "domain": "backend", "difficulty": 2,
+      "summary": "Resource modelling, pagination, versioning, error contracts and backwards compatibility for HTTP APIs.",
+      "prerequisites": ["net-http-tls"],
+      "objectives": [
+        { "id": "be-api-design-design", "verb": "design", "statement": "Design endpoints, pagination and errors for a resource with a stated access pattern." },
+        { "id": "be-api-design-compat", "verb": "explain", "statement": "Explain which API changes are backwards compatible." }
+      ],
+      "interview": "high", "production": "high", "related": ["be-idempotency"], "patterns": []
+    },
+    {
+      "id": "be-caching", "title": "Caching and invalidation", "domain": "backend", "difficulty": 3,
+      "summary": "Cache-aside, write-through and TTLs; staleness, stampedes and why invalidation is the hard part.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "be-caching-strategy", "verb": "compare", "statement": "Choose a caching strategy and TTL from the read/write ratio and staleness tolerance." },
+        { "id": "be-caching-failure", "verb": "debug", "statement": "Diagnose a cache stampede or stale-read bug and propose a fix." }
+      ],
+      "interview": "high", "production": "high", "related": ["dsa-data-structure-design", "aiinf-kv-cache"], "patterns": ["cache"]
+    },
+    {
+      "id": "be-idempotency", "title": "Idempotency and retries", "domain": "backend", "difficulty": 3,
+      "summary": "Idempotency keys and dedup tables make retried requests safe, which at-least-once delivery requires.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "be-idempotency-design", "verb": "design", "statement": "Design an idempotency-key flow for a payment endpoint, including concurrent duplicates." }
+      ],
+      "interview": "high", "production": "high", "related": ["rel-timeouts-retries", "be-queues-async"], "patterns": ["idempotency"]
+    },
+    {
+      "id": "be-queues-async", "title": "Queues and async workers", "domain": "backend", "difficulty": 3,
+      "summary": "Decoupling producers from consumers; delivery guarantees, consumer groups, ordering and poison messages.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "be-queues-when", "verb": "apply", "statement": "Decide which work to move off the request path and onto a queue." },
+        { "id": "be-queues-delivery", "verb": "explain", "statement": "Explain at-least-once delivery and why consumers must be idempotent." }
+      ],
+      "interview": "high", "production": "high", "related": ["be-idempotency", "ds-cdc-outbox"], "patterns": ["queue", "batching"]
+    },
+    {
+      "id": "be-backpressure", "title": "Queueing and backpressure", "domain": "backend", "difficulty": 3,
+      "summary": "As utilisation approaches 1, queueing delay grows without bound; bounded queues, shedding and backpressure keep latency in check.",
+      "prerequisites": ["be-queues-async"],
+      "objectives": [
+        { "id": "be-backpressure-explain", "verb": "explain", "statement": "Explain why latency explodes near full utilisation using Little's law." },
+        { "id": "be-backpressure-design", "verb": "design", "statement": "Choose between buffering, shedding and backpressure for an overloaded service." }
+      ],
+      "interview": "medium", "production": "high", "related": ["be-rate-limiting"], "patterns": ["backpressure"]
+    },
+    {
+      "id": "be-rate-limiting", "title": "Rate limiting", "domain": "backend", "difficulty": 3,
+      "summary": "Token bucket, fixed and sliding windows, and keeping counters consistent across many API nodes.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "be-rate-limiting-compare", "verb": "compare", "statement": "Compare token bucket and sliding-window counters on burst handling and memory." },
+        { "id": "be-rate-limiting-distributed", "verb": "design", "statement": "Design a distributed limiter and state what happens when its store is down." }
+      ],
+      "interview": "high", "production": "high", "related": ["be-backpressure"], "patterns": ["rate-limiting"]
+    },
+    {
+      "id": "rel-timeouts-retries", "title": "Timeouts, retries and circuit breakers", "domain": "reliability", "difficulty": 3,
+      "summary": "Bounded waits, retries with backoff and jitter, retry budgets, and breakers that stop a slow dependency taking the caller down.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "rel-retries-design", "verb": "design", "statement": "Set timeouts and a retry policy that cannot amplify an outage." },
+        { "id": "rel-retries-storm", "verb": "debug", "statement": "Recognise a retry storm from metrics and stop it." }
+      ],
+      "interview": "high", "production": "high", "related": ["be-idempotency"], "patterns": ["circuit-breaker"]
+    },
+    {
+      "id": "rel-observability", "title": "Observability", "domain": "reliability", "difficulty": 2,
+      "summary": "Metrics, logs and traces; RED and USE signals; SLOs and percentiles rather than averages.",
+      "prerequisites": ["be-api-design"],
+      "objectives": [
+        { "id": "rel-observability-signals", "verb": "apply", "statement": "Pick the metrics and traces that would localise a latency regression." },
+        { "id": "rel-observability-percentiles", "verb": "explain", "statement": "Explain why p99 latency matters more than the mean for fan-out requests." }
+      ],
+      "interview": "medium", "production": "high", "related": ["rel-debugging-method"], "patterns": ["profiling-first"]
+    },
+    {
+      "id": "rel-debugging-method", "title": "Systematic debugging", "domain": "reliability", "difficulty": 2,
+      "summary": "Reproduce, form a hypothesis, gather discriminating evidence, change one thing; diagnose before prescribing.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "rel-debugging-hypothesis", "verb": "debug", "statement": "Form a falsifiable hypothesis from symptoms and pick the evidence that tests it." }
+      ],
+      "interview": "high", "production": "high", "related": ["rel-observability"], "patterns": []
+    },
+    {
+      "id": "ds-partitioning", "title": "Partitioning and sharding", "domain": "distributed-systems", "difficulty": 3,
+      "summary": "Splitting data by key range or hash; hot keys, rebalancing and cross-shard queries.",
+      "prerequisites": ["dsa-hashing", "db-indexes-btree"],
+      "objectives": [
+        { "id": "ds-partitioning-key", "verb": "design", "statement": "Choose a partition key from the access pattern and predict hot spots." },
+        { "id": "ds-partitioning-compare", "verb": "compare", "statement": "Compare range and hash partitioning for scans and balance." }
+      ],
+      "interview": "high", "production": "high", "related": ["ds-consistent-hashing"], "patterns": ["sharding"]
+    },
+    {
+      "id": "ds-consistent-hashing", "title": "Consistent hashing", "domain": "distributed-systems", "difficulty": 3,
+      "summary": "A hash ring with virtual nodes so adding or removing a node moves only about 1/n of keys.",
+      "prerequisites": ["ds-partitioning"],
+      "objectives": [
+        { "id": "ds-consistent-hashing-explain", "verb": "explain", "statement": "Explain why modulo hashing remaps most keys and the ring remaps few." },
+        { "id": "ds-consistent-hashing-vnodes", "verb": "analyse", "statement": "Explain how virtual nodes reduce load imbalance." }
+      ],
+      "interview": "high", "production": "medium", "related": ["ds-rendezvous-hashing"], "patterns": []
+    },
+    {
+      "id": "ds-rendezvous-hashing", "title": "Rendezvous hashing", "domain": "distributed-systems", "difficulty": 3,
+      "summary": "Highest-random-weight hashing: each key picks the node with the top score, with no ring to maintain.",
+      "prerequisites": ["ds-consistent-hashing"],
+      "objectives": [
+        { "id": "ds-rendezvous-compare", "verb": "compare", "statement": "Compare rendezvous and ring hashing on lookup cost and balance." }
+      ],
+      "interview": "low", "production": "medium", "related": [], "patterns": []
+    },
+    {
+      "id": "ds-replication", "title": "Replication", "domain": "distributed-systems", "difficulty": 3,
+      "summary": "Leader-follower, multi-leader and leaderless replication; sync versus async, replication lag and read-your-writes.",
+      "prerequisites": ["db-wal-recovery"],
+      "objectives": [
+        { "id": "ds-replication-lag", "verb": "explain", "statement": "Explain the anomalies replication lag causes and how to give read-your-writes." },
+        { "id": "ds-replication-choose", "verb": "compare", "statement": "Choose sync or async replication from the durability and latency needs." }
+      ],
+      "interview": "high", "production": "high", "related": ["ds-consensus-raft"], "patterns": ["read-replicas"]
+    },
+    {
+      "id": "ds-consensus-raft", "title": "Consensus and Raft", "domain": "distributed-systems", "difficulty": 4,
+      "summary": "Leader election, log replication and majority commit so a cluster agrees on one ordered log despite failures.",
+      "prerequisites": ["ds-replication"],
+      "objectives": [
+        { "id": "ds-raft-commit", "verb": "explain", "statement": "Explain when a Raft entry is committed and why a majority is required." },
+        { "id": "ds-raft-partition", "verb": "analyse", "statement": "Predict cluster behaviour during a network partition." }
+      ],
+      "interview": "medium", "production": "medium", "related": [], "patterns": ["replication-consensus"]
+    },
+    {
+      "id": "ds-cdc-outbox", "title": "Change data capture and the outbox", "domain": "distributed-systems", "difficulty": 4,
+      "summary": "Writing events in the same transaction as data, then streaming them from the log, avoids dual-write inconsistency.",
+      "prerequisites": ["be-queues-async", "db-wal-recovery"],
+      "objectives": [
+        { "id": "ds-outbox-dual-write", "verb": "explain", "statement": "Explain the dual-write problem and how the outbox removes it." },
+        { "id": "ds-outbox-design", "verb": "design", "statement": "Design a CDC pipeline with ordering and idempotent consumers." }
+      ],
+      "interview": "medium", "production": "high", "related": ["ds-event-time"], "patterns": ["event-log"]
+    },
+    {
+      "id": "ds-event-time", "title": "Event time and stream processing", "domain": "distributed-systems", "difficulty": 4,
+      "summary": "Event time versus processing time, watermarks and late data in windowed stream aggregations.",
+      "prerequisites": ["be-queues-async"],
+      "objectives": [
+        { "id": "ds-event-time-explain", "verb": "explain", "statement": "Explain why windows keyed on processing time give wrong answers for late events." }
+      ],
+      "interview": "low", "production": "medium", "related": ["ds-cdc-outbox"], "patterns": []
+    },
+    {
+      "id": "sd-estimation", "title": "Back-of-the-envelope estimation", "domain": "system-design", "difficulty": 2,
+      "summary": "Turning users and actions into QPS, storage and bandwidth to decide what actually needs scaling.",
+      "prerequisites": ["dsa-complexity"],
+      "objectives": [
+        { "id": "sd-estimation-qps", "verb": "estimate", "statement": "Estimate peak QPS and storage growth from stated usage." }
+      ],
+      "interview": "high", "production": "medium", "related": ["sd-interview-framework"], "patterns": ["autoscaling"]
+    },
+    {
+      "id": "sd-interview-framework", "title": "System design interview method", "domain": "system-design", "difficulty": 3,
+      "summary": "Requirements, estimates, API, data model, high-level design, deep dives and trade-offs, in that order.",
+      "prerequisites": ["sd-estimation", "be-api-design", "be-caching", "ds-partitioning"],
+      "objectives": [
+        { "id": "sd-framework-requirements", "verb": "communicate", "statement": "Clarify functional and non-functional requirements before drawing boxes." },
+        { "id": "sd-framework-design", "verb": "design", "statement": "Produce a design and defend its two biggest trade-offs." }
+      ],
+      "interview": "high", "production": "medium", "related": ["comm-tradeoffs"], "patterns": []
+    },
+    {
+      "id": "comm-tradeoffs", "title": "Explaining trade-offs", "domain": "communication", "difficulty": 2,
+      "summary": "Stating options, the constraint that decides between them, and what you would watch to know you chose wrong.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "comm-tradeoffs-defend", "verb": "communicate", "statement": "Defend a technical choice in under two minutes, naming the alternative and when it would win." }
+      ],
+      "interview": "high", "production": "high", "related": [], "patterns": []
+    },
+    {
+      "id": "ai-llm-fundamentals", "title": "How LLMs generate text", "domain": "applied-ai", "difficulty": 2,
+      "summary": "Tokens, context windows, attention, autoregressive decoding and sampling; why output is probabilistic.",
+      "prerequisites": [],
+      "objectives": [
+        { "id": "ai-llm-decoding", "verb": "explain", "statement": "Explain autoregressive decoding and how temperature changes outputs." },
+        { "id": "ai-llm-limits", "verb": "analyse", "statement": "Predict failure modes caused by context limits and tokenisation." }
+      ],
+      "interview": "high", "production": "high", "related": ["aiinf-kv-cache"], "patterns": []
+    },
+    {
+      "id": "ai-embeddings-vector-search", "title": "Embeddings and vector search", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Mapping text to vectors so similarity is a distance; approximate nearest-neighbour indexes trade recall for speed.",
+      "prerequisites": ["ai-llm-fundamentals"],
+      "objectives": [
+        { "id": "ai-embeddings-explain", "verb": "explain", "statement": "Explain what cosine similarity over embeddings captures and misses." },
+        { "id": "ai-ann-tradeoff", "verb": "compare", "statement": "Compare exact and ANN search on recall, latency and memory." }
+      ],
+      "interview": "high", "production": "high", "related": ["ai-hybrid-search"], "patterns": ["vector-index"]
+    },
+    {
+      "id": "ai-hybrid-search", "title": "Hybrid lexical and vector search", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Combining BM25 with vector retrieval and fusing ranks so exact terms and meaning both count.",
+      "prerequisites": ["ai-embeddings-vector-search"],
+      "objectives": [
+        { "id": "ai-hybrid-when", "verb": "explain", "statement": "Explain which queries lexical search wins and which vector search wins." },
+        { "id": "ai-hybrid-fusion", "verb": "apply", "statement": "Fuse two ranked lists with reciprocal rank fusion." }
+      ],
+      "interview": "medium", "production": "high", "related": ["ai-rag-architecture"], "patterns": ["search-index"]
+    },
+    {
+      "id": "ai-rag-architecture", "title": "Retrieval-augmented generation", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Chunking, retrieval, reranking and grounded prompting; diagnosing whether a bad answer is a retrieval or a generation failure.",
+      "prerequisites": ["ai-hybrid-search"],
+      "objectives": [
+        { "id": "ai-rag-design", "verb": "design", "statement": "Design a RAG pipeline for a document set with stated freshness and access rules." },
+        { "id": "ai-rag-debug", "verb": "debug", "statement": "Separate retrieval failures from generation failures using evidence." }
+      ],
+      "interview": "high", "production": "high", "related": ["ai-evals"], "patterns": []
+    },
+    {
+      "id": "ai-structured-output-tools", "title": "Structured output and tool use", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Schemas, function calling and validation loops that make model output safe to act on.",
+      "prerequisites": ["ai-llm-fundamentals", "be-api-design"],
+      "objectives": [
+        { "id": "ai-tools-design", "verb": "design", "statement": "Design a tool interface and validate model output before acting on it." }
+      ],
+      "interview": "high", "production": "high", "related": ["ai-guardrails-injection"], "patterns": []
+    },
+    {
+      "id": "ai-evals", "title": "Evaluating LLM systems", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Task-specific eval sets, offline and online metrics, LLM-as-judge with calibration, and regression gates.",
+      "prerequisites": ["ai-llm-fundamentals"],
+      "objectives": [
+        { "id": "ai-evals-design", "verb": "design", "statement": "Build an eval set and metric that would catch the failure the customer cares about." },
+        { "id": "ai-evals-judge", "verb": "analyse", "statement": "Explain the risks of LLM-as-judge and how to check it against human labels." }
+      ],
+      "interview": "high", "production": "high", "related": ["ai-rag-architecture"], "patterns": []
+    },
+    {
+      "id": "ai-guardrails-injection", "title": "Guardrails and prompt injection", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Untrusted text can carry instructions; least-privilege tools, input/output filters and human checkpoints limit the damage.",
+      "prerequisites": ["ai-structured-output-tools"],
+      "objectives": [
+        { "id": "ai-injection-explain", "verb": "explain", "statement": "Explain indirect prompt injection and why filtering alone does not stop it." },
+        { "id": "ai-guardrails-design", "verb": "design", "statement": "Place guardrails and permissions around an agent that reads email." }
+      ],
+      "interview": "high", "production": "high", "related": ["fde-data-boundaries"], "patterns": []
+    },
+    {
+      "id": "ai-model-routing", "title": "Model routing and fallbacks", "domain": "applied-ai", "difficulty": 3,
+      "summary": "Routing requests across models by difficulty, cost and latency, with fallbacks when a provider fails.",
+      "prerequisites": ["ai-evals", "rel-timeouts-retries"],
+      "objectives": [
+        { "id": "ai-routing-design", "verb": "design", "statement": "Design a router with a measurable quality floor and a provider fallback." }
+      ],
+      "interview": "medium", "production": "high", "related": [], "patterns": []
+    },
+    {
+      "id": "aiinf-kv-cache", "title": "KV cache in LLM inference", "domain": "ai-infrastructure", "difficulty": 3,
+      "summary": "Caching attention keys and values avoids recomputing the prefix; its memory grows with sequence length and batch size.",
+      "prerequisites": ["ai-llm-fundamentals", "be-caching"],
+      "objectives": [
+        { "id": "aiinf-kv-cache-explain", "verb": "explain", "statement": "Explain what the KV cache stores and why it bounds batch size." },
+        { "id": "aiinf-kv-cache-estimate", "verb": "estimate", "statement": "Estimate KV cache memory from layers, heads, head size and tokens." }
+      ],
+      "interview": "medium", "production": "high", "related": ["aiinf-prefill-decode"], "patterns": ["gpu-batching"]
+    },
+    {
+      "id": "aiinf-prefill-decode", "title": "Prefill and decode", "domain": "ai-infrastructure", "difficulty": 3,
+      "summary": "Prefill is compute-bound over the whole prompt; decode is memory-bandwidth-bound one token at a time.",
+      "prerequisites": ["aiinf-kv-cache"],
+      "objectives": [
+        { "id": "aiinf-prefill-decode-explain", "verb": "explain", "statement": "Explain why prefill and decode stress different hardware limits." }
+      ],
+      "interview": "medium", "production": "high", "related": ["aiinf-batching"], "patterns": []
+    },
+    {
+      "id": "aiinf-batching", "title": "Continuous batching and paged attention", "domain": "ai-infrastructure", "difficulty": 4,
+      "summary": "Admitting requests into a running batch at token granularity and paging the KV cache to cut fragmentation.",
+      "prerequisites": ["aiinf-prefill-decode"],
+      "objectives": [
+        { "id": "aiinf-batching-explain", "verb": "explain", "statement": "Explain why static batching wastes GPU time and how continuous batching fixes it." }
+      ],
+      "interview": "low", "production": "high", "related": [], "patterns": ["batching"]
+    },
+    {
+      "id": "aiinf-speculative-decoding", "title": "Speculative decoding", "domain": "ai-infrastructure", "difficulty": 4,
+      "summary": "A small draft model proposes tokens the large model verifies in one pass, keeping the target distribution.",
+      "prerequisites": ["aiinf-prefill-decode"],
+      "objectives": [
+        { "id": "aiinf-speculative-explain", "verb": "explain", "statement": "Explain when speculative decoding speeds up generation and when it does not." }
+      ],
+      "interview": "low", "production": "medium", "related": [], "patterns": []
+    },
+    {
+      "id": "aiinf-disaggregated-serving", "title": "Disaggregated LLM serving", "domain": "ai-infrastructure", "difficulty": 5,
+      "summary": "Running prefill and decode on separate pools and moving the KV cache between them so each scales on its own bottleneck.",
+      "prerequisites": ["aiinf-prefill-decode", "ds-partitioning"],
+      "objectives": [
+        { "id": "aiinf-disagg-tradeoff", "verb": "compare", "statement": "Weigh KV transfer cost against the gains of splitting prefill and decode." }
+      ],
+      "interview": "low", "production": "medium", "related": ["aiinf-batching"], "patterns": []
+    },
+    {
+      "id": "fde-discovery", "title": "Customer discovery and problem framing", "domain": "fde", "difficulty": 2,
+      "summary": "Starting from the user's job and current workflow, defining success metrics, and scoping the smallest valuable build.",
+      "prerequisites": ["comm-tradeoffs"],
+      "objectives": [
+        { "id": "fde-discovery-questions", "verb": "communicate", "statement": "Ask the questions that expose the real workflow and the success metric." },
+        { "id": "fde-discovery-scope", "verb": "design", "statement": "Scope a first deliverable that proves value within a week." }
+      ],
+      "interview": "high", "production": "high", "related": ["ai-evals"], "patterns": []
+    },
+    {
+      "id": "fde-integration-debugging", "title": "Debugging unfamiliar customer systems", "domain": "fde", "difficulty": 3,
+      "summary": "Mapping an unknown system quickly, isolating the integration boundary, and fixing forward without breaking the customer.",
+      "prerequisites": ["rel-debugging-method", "be-api-design"],
+      "objectives": [
+        { "id": "fde-integration-isolate", "verb": "debug", "statement": "Isolate whether a failure is in your code, the integration or the customer's system." }
+      ],
+      "interview": "high", "production": "high", "related": ["rel-observability"], "patterns": []
+    },
+    {
+      "id": "fde-data-boundaries", "title": "Data boundaries and PII", "domain": "fde", "difficulty": 3,
+      "summary": "Keeping sensitive data inside agreed boundaries: redaction before model calls, retention, audit and tenancy.",
+      "prerequisites": ["ai-guardrails-injection"],
+      "objectives": [
+        { "id": "fde-data-boundaries-design", "verb": "design", "statement": "Design a PII redaction and audit path for an LLM feature in a regulated customer." }
+      ],
+      "interview": "medium", "production": "high", "related": [], "patterns": []
+    }
+  ]
+}

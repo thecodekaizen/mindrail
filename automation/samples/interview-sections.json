@@ -118,6 +118,7 @@
     },
     {
       "id": "scenario-traffic-tripled",
+      "conceptIds": ["be-backpressure", "rel-observability", "be-caching"],
       "type": "scenario",
       "domain": "system-design",
       "title": "Traffic tripled and p99 is 2.4 seconds. Someone says \"add Kafka\".",
@@ -196,6 +197,8 @@
     },
     {
       "id": "scenario-fde-pilot",
+      "conceptIds": ["fde-discovery", "ai-evals"],
+      "objectiveIds": ["fde-discovery-questions", "fde-discovery-scope"],
       "type": "scenario",
       "domain": "fde-customer",
       "title": "\"We want an AI assistant for dispatchers\" in a two-week pilot",
@@ -262,6 +265,7 @@
     },
     {
       "id": "cards-recall",
+      "conceptIds": ["dsa-sliding-window", "be-backpressure"],
       "type": "cards",
       "title": "Recall: cues, trade-offs and one number",
       "summary": "Eight cards from today's drill and scenarios. Say the answer out loud before you flip.",

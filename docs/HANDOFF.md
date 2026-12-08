@@ -6,7 +6,8 @@
 - Interview practice added: section types `drill` (name the pattern; cue + trap), `scenario` (evidence → best next move → principle → debrief), `cards`. Page `/practice/:date/:id`, "Interview reps" on Today, drill items ride in the commute check step, finished items enter the 1/3/7/21 review queue.
 - From 2026-12-08 the validator requires a `dsa-patterns` drill (≥ 5 distinct patterns), a scenario and a deck. The brief prints practice coverage (`scripts/practice-coverage.ts`): weekday scenario domain, least-recently-drilled patterns.
 - Editor references: `automation/samples/interview-sections.json`, `automation/curriculum/INTERVIEW_PLAYBOOK.md` (Antigravity research, cited).
-- 67 tests pass; typecheck, validate and build are clean.
+- Build handoff pack (2026-12): `docs/handoff-2026-12/`; audit and the 5 accepted decisions in `docs/BUILD_AUDIT.md`. Sprint 1 slice 1 done (uncommitted): concept graph `content/curriculum/concepts.json` (58 concepts, 5 tracks, 1 path) + `legacy-map.json`, contract `src/lib/curriculum.ts`, optional `conceptIds`/`objectiveIds`/`buildsOn` in the schema. From 2026-12-10 (`CURRICULUM_FROM`) the validator requires them; the brief prints concepts ready next/stale.
+- 77 tests pass; typecheck, validate and build are clean. Next: slice 2–3 (evidence store, DB v3, backup v3).
 
 ## Not yet done
 - Sync relay needs storage: Vercel → Storage → Upstash Redis → connect to `mindrail`, then redeploy.

@@ -4,7 +4,7 @@
  *   npx tsx scripts/practice-coverage.ts --date 2026-12-08
  *   npx tsx scripts/practice-coverage.ts --date 2026-12-08 --summary
  */
-import { CONTENT, loadAllEditions, type Report } from './lib/repo';
+import { CONTENT, curriculumBrief, loadAllEditions, loadCurriculum, type Report } from './lib/repo';
 import { coverageBrief, practiceCoverage } from './lib/coverage';
 
 const at = process.argv.indexOf('--date');
@@ -23,4 +23,6 @@ if (process.argv.includes('--summary')) {
   console.log(`practice: ${parts.length ? parts.join(', ') : 'none'}`);
 } else {
   console.log(coverageBrief(practiceCoverage(all.filter((e) => e.date < date)), date));
+  const cx = loadCurriculum(CONTENT, report);
+  if (cx) console.log(`\n${curriculumBrief(cx, all, date)}`);
 }

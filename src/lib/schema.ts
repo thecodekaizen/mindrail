@@ -114,6 +114,10 @@ const sectionBase = {
   tags: z.array(z.string()).default([]),
   learningObjectives: z.array(z.string()).default([]),
   sources: z.array(SourceSchema).default([]),
+  /** Curriculum concepts this section teaches (content/curriculum/concepts.json). Required from CURRICULUM_FROM. */
+  conceptIds: z.array(id).optional(),
+  /** Learning-objective ids within those concepts that this section practises. */
+  objectiveIds: z.array(id).optional(),
 };
 
 export const ArticleSectionSchema = z.strictObject({
@@ -359,6 +363,8 @@ export const EditionSchema = z
     sections: z.array(SectionSchema).min(1),
     /** Planned topics. Shown labelled as planned, never as published. */
     upNext: z.array(z.strictObject({ when: z.string(), topic: z.string(), track: z.string() })).default([]),
+    /** Concepts from earlier editions that today's sections build on. Required from CURRICULUM_FROM. */
+    buildsOn: z.array(id).optional(),
   })
   .superRefine((edition, ctx) => {
     const seen = new Set<string>();

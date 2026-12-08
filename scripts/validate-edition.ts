@@ -1,22 +1,30 @@
 /**
- * Validates every edition, the latest pointer and the index.
+ * Validates every edition, the latest pointer, the index and the curriculum graph.
  * Runs before every build, so an invalid edition can never be deployed.
  *   npm run validate                 # whole content tree
- *   npm run validate -- path.json    # one candidate file
+ *   npm run validate -- path.json    # one candidate file, checked against the published editions
  */
 import { relative } from 'node:path';
-import { CONTENT, ROOT, checkManifests, loadAllEditions, readJson, validateEditionValue, type Report } from './lib/repo';
+import { CONTENT, ROOT, checkManifests, fileForDate, curriculumChecks, loadAllEditions, loadCurriculum, readJson, validateEditionValue, type Report } from './lib/repo';
 
 const report: Report = { errors: [], warnings: [] };
 const files = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const cx = loadCurriculum(CONTENT, report);
 
 if (files.length) {
-  for (const f of files) validateEditionValue(readJson(f), relative(ROOT, f), report);
+  // Published editions are only history here; their own problems are the full run's job.
+  const history = loadAllEditions(CONTENT, { errors: [], warnings: [] });
+  for (const f of files) {
+    const where = relative(ROOT, f);
+    const ed = validateEditionValue(readJson(f), where, report);
+    if (ed && cx) curriculumChecks(ed, where, cx, history.filter((h) => h.date !== ed.date), report);
+  }
 } else {
   const editions = loadAllEditions(CONTENT, report);
   if (editions.length === 0) report.errors.push('no valid editions found in content/editions');
   checkManifests(CONTENT, editions, report);
-  console.log(`checked ${editions.length} edition(s)`);
+  if (cx) for (const ed of editions) curriculumChecks(ed, relative(ROOT, fileForDate(ed.date)), cx, editions, report);
+  console.log(`checked ${editions.length} edition(s) and ${cx?.curriculum.concepts.length ?? 0} concept(s)`);
 }
 
 for (const w of report.warnings) console.warn(`warn  ${w}`);
