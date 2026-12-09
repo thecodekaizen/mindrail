@@ -2,6 +2,201 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-09",
+      "editionNumber": 9,
+      "headline": "Retry safely, judge reliably",
+      "theme": "Idempotent execution, deterministic evaluation, and fail-fast admission: building systems you can safely re-run and measure",
+      "tracks": [
+        "backend",
+        "ai-evaluation",
+        "data-pipelines",
+        "llm-inference",
+        "dsa",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/09/edition.json",
+      "sections": [
+        {
+          "id": "idempotency-keys",
+          "type": "concept",
+          "title": "Idempotency keys: exactly-once effects on top of at-least-once retries",
+          "tags": [
+            "backend",
+            "api-design",
+            "distributed-systems",
+            "databases"
+          ]
+        },
+        {
+          "id": "compute-trapped-backlog",
+          "type": "dsa",
+          "title": "Buffered backlog between burst peaks",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-pipelines"
+          ]
+        },
+        {
+          "id": "llm-eval-gate",
+          "type": "system-design",
+          "title": "Design an LLM evaluation and regression-gate platform",
+          "tags": [
+            "ai-evaluation",
+            "ai-platform",
+            "llm-systems",
+            "system-design",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "llm-evals-no-ground-truth",
+          "type": "brief",
+          "title": "LLM evals without ground truth: decoding variance, pairwise judges, and verdict noise",
+          "tags": [
+            "ai-evaluation",
+            "llm-systems",
+            "ai-engineering",
+            "ai-observability"
+          ]
+        },
+        {
+          "id": "idempotent-data-pipelines",
+          "type": "brief",
+          "title": "Idempotent data pipelines: why 'exactly-once' still needs MERGE and atomic swaps",
+          "tags": [
+            "data-pipelines",
+            "data-warehousing",
+            "data-quality",
+            "event-streaming",
+            "sql"
+          ]
+        },
+        {
+          "id": "prefix-cache-overload-salt",
+          "type": "brief",
+          "title": "When prefix caching turns an LLM server metastable under overload",
+          "tags": [
+            "llm-inference",
+            "model-serving",
+            "inference-optimization",
+            "gpu-computing",
+            "ai-platform"
+          ]
+        },
+        {
+          "id": "radar-kueue-karpenter",
+          "type": "tech-radar",
+          "title": "Kueue + Karpenter CapacityBuffers: capacity-aware admission for AI/ML jobs",
+          "tags": [
+            "kubernetes",
+            "cloud",
+            "devops",
+            "ai-platform"
+          ]
+        },
+        {
+          "id": "radar-meltwater-graviton4",
+          "type": "tech-radar",
+          "title": "Meltwater's 300+ node Elasticsearch warm tier doubles throughput on Graviton4",
+          "tags": [
+            "cloud",
+            "system-design",
+            "data-engineering",
+            "databases"
+          ]
+        },
+        {
+          "id": "radar-openrouter-tokens-2026",
+          "type": "tech-radar",
+          "title": "What 3.13 quadrillion tokens on OpenRouter show about 2026 model usage",
+          "tags": [
+            "ai-engineering",
+            "llm-systems",
+            "ai-platform",
+            "inference-optimization"
+          ]
+        },
+        {
+          "id": "radar-pg-cve-mcp",
+          "type": "tech-radar",
+          "title": "pg-cve-mcp 2.0.1: giving coding agents curated PostgreSQL CVE intelligence via MCP",
+          "tags": [
+            "databases",
+            "security",
+            "ai-agents",
+            "devops"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: ten problems, constraints first",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition",
+            "algorithms"
+          ]
+        },
+        {
+          "id": "drill-design-blocks",
+          "type": "drill",
+          "title": "Pick the building block: six system bottlenecks",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "llm-inference"
+          ]
+        },
+        {
+          "id": "scenario-debug-duplicate-charges",
+          "type": "scenario",
+          "title": "Duplicate ledger rows appeared—even though Idempotency-Key is required",
+          "tags": [
+            "backend",
+            "databases",
+            "distributed-systems",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: idempotency, two pointers, pairwise evals, and earlier editions",
+          "tags": [
+            "pattern-recognition",
+            "coding-interviews",
+            "system-design-interviews",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-complexity",
+          "type": "game",
+          "title": "Complexity Race",
+          "tags": [
+            "algorithms",
+            "coding-interviews",
+            "critical-thinking"
+          ],
+          "gameId": "complexity-race"
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        }
+      ]
+    },
+    {
       "date": "2026-12-08",
       "editionNumber": 8,
       "headline": "Slice, suspect, bisect",

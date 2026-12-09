@@ -1,0 +1,1867 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 9,
+  "date": "2026-12-09",
+  "publishedAt": "2026-12-09T10:15:00+05:30",
+  "headline": "Retry safely, judge reliably",
+  "dek": "At-least-once delivery is easy; making retries and evaluations produce one trustworthy answer is the real work. Today covers idempotency keys across APIs and data warehouses, an LLM eval and regression-gate platform, and why prefix caches turn overloaded inference servers metastable.",
+  "theme": "Idempotent execution, deterministic evaluation, and fail-fast admission: building systems you can safely re-run and measure",
+  "editorNote": "Edition 8 planned pairwise LLM evaluation without ground truth and idempotency keys next. Today delivers both: idempotency keys as the main concept, a brief on idempotent warehouse merges, and a system-design lab for an LLM evaluation and regression-gate platform. It builds on three earlier concepts: the lab follows the requirements-estimates-design framework from Edition 1 (sd-interview-framework), the DSA drill pairs two pointers with sliding-window boundary failures (dsa-sliding-window), and Brief 3 extends KV caching (aiinf-kv-cache) to fail-fast session admission under overload. Today's debugging scenario asks why duplicate ledger rows appeared despite an Idempotency-Key header, and a second drill covers six system-design building blocks you haven't drilled yet.",
+  "tracks": [
+    "backend",
+    "ai-evaluation",
+    "data-pipelines",
+    "llm-inference",
+    "dsa",
+    "mental-fitness"
+  ],
+  "sections": [
+    {
+      "id": "idempotency-keys",
+      "title": "Idempotency keys: exactly-once effects on top of at-least-once retries",
+      "summary": "Networks drop responses after servers commit, so safe clients retry. An idempotency key turns a non-idempotent POST into a repeatable operation by locking, executing once, and replaying the stored outcome.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "backend",
+        "api-design",
+        "distributed-systems",
+        "databases"
+      ],
+      "learningObjectives": [
+        "Explain why client retries without idempotency cause duplicate side effects even when the server succeeded",
+        "Design the atomic lock-execute-store flow for concurrent duplicate requests and payload mismatches",
+        "Set key scope, TTL, and failure handling for client vs server errors"
+      ],
+      "sources": [
+        {
+          "title": "Stripe API Reference: Idempotent requests",
+          "url": "https://docs.stripe.com/api/idempotent_requests",
+          "publisher": "Stripe",
+          "publishedAt": null
+        },
+        {
+          "title": "RFC 9110: HTTP Semantics (Section 9.2.2 Idempotent Methods)",
+          "url": "https://datatracker.ietf.org/doc/html/rfc9110",
+          "publisher": "IETF",
+          "publishedAt": null
+        }
+      ],
+      "conceptIds": [
+        "be-idempotency"
+      ],
+      "objectiveIds": [
+        "be-idempotency-design"
+      ],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When a client sends `POST /v1/charges` and the TCP connection resets two seconds later, the client knows only that it did not receive a reply. The server might have crashed before parsing the body, or it might have committed the charge and failed while writing the HTTP response. Because HTTP `POST` is not naturally idempotent, blindly retrying risks charging the customer twice, while refusing to retry drops valid orders.\n\nAn **idempotency key** resolves this asymmetry. The client generates a unique token (such as a UUID v4) once per logical intent and sends it in an `Idempotency-Key` header on the initial request and every retry of that same intent. The server records `(scope, key)` alongside a hash of the request payload and the final HTTP status and response body."
+        },
+        {
+          "type": "callout",
+          "tone": "warning",
+          "title": "Check-then-act is not idempotency",
+          "text": "Running `SELECT * FROM idempotency_keys WHERE key = $1` and inserting later fails under concurrent retries. Two identical requests arriving milliseconds apart both see zero rows and both execute the side effect. The claim step must be atomic—such as an `INSERT ... ON CONFLICT DO NOTHING` backed by a unique constraint on `(tenant_id, key)`."
+        },
+        {
+          "type": "heading",
+          "text": "Handling in-flight duplicates and payload conflicts"
+        },
+        {
+          "type": "prose",
+          "text": "A production idempotency layer has to handle four distinct states for `(tenant_id, key)`:\n\n1. **First seen:** Insert an `in_progress` row with `request_hash`, run the business transaction, and atomically update the row to `completed` with the serialized status code and body.\n2. **Concurrent duplicate (`in_progress`):** A retry arrived before the first request finished. Return `409 Conflict` (or `425 Too Early` with `Retry-After`) rather than executing a second time.\n3. **Completed replay, matching hash:** Return the stored status code and response body verbatim without touching the ledger again.\n4. **Completed replay, different payload hash:** The client reused a key for a different amount or target. Reject immediately with `422 Unprocessable Content` so a client bug never silently applies the wrong response."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Atomic key claim, in-flight conflict rejection, and deterministic replay after a dropped response.",
+            "actors": [
+              "Client",
+              "API Gateway",
+              "Idempotency Store",
+              "Ledger DB"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "POST /charges (Key: k1, hash: hA)",
+                "note": "Initial attempt with a fresh UUID generated for this checkout intent."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "INSERT (tenant, k1, hA, IN_PROGRESS)",
+                "note": "Unique constraint claims the key atomically before any side effect runs."
+              },
+              {
+                "from": 1,
+                "to": 3,
+                "label": "BEGIN; debit & insert ledger row",
+                "note": "Business mutation executes while the key is locked as IN_PROGRESS."
+              },
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Retry POST /charges (Key: k1, hash: hA)",
+                "note": "Client timed out at 2s and retried while Attempt 1 is still committing."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Key exists: IN_PROGRESS -> 409 Conflict",
+                "note": "Retry is blocked from running a second debit; client backs off."
+              },
+              {
+                "from": 3,
+                "to": 2,
+                "label": "COMMIT + save 201 {id: ch_9} on k1",
+                "note": "Response is stored in the same transaction or via atomic state transition."
+              },
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Retry 2 POST /charges (Key: k1, hash: hA)",
+                "note": "Client retries after backoff; Attempt 1's response was lost on the wire."
+              },
+              {
+                "from": 2,
+                "to": 0,
+                "label": "201 {id: ch_9} (replayed from store)",
+                "note": "Stored response returned immediately; Ledger DB is not touched again."
+              }
+            ]
+          }
+        },
+        {
+          "type": "comparison",
+          "caption": "Which outcomes should be cached and replayed on a retry?",
+          "columns": [
+            "Outcome class",
+            "Store & replay?",
+            "Why"
+          ],
+          "rows": [
+            [
+              "2xx Success",
+              "Yes",
+              "The side effect committed; replaying guarantees the client learns the result without re-running it."
+            ],
+            [
+              "4xx Validation / business decline",
+              "Usually yes",
+              "Same invalid payload should fail identically without re-running downstream risk checks."
+            ],
+            [
+              "5xx Transient server / DB failure",
+              "No (delete or mark failed)",
+              "Replaying a 500 would lock out a healthy retry after the outage clears; release the key if no side effect committed."
+            ],
+            [
+              "External gateway call inside handler",
+              "Split into phases",
+              "Never hold a DB transaction open across an external HTTP call; use an outbox or persist an intent row before calling out."
+            ]
+          ]
+        },
+        {
+          "type": "quiz",
+          "id": "idempotency-q1",
+          "question": "A mobile app submits a $50 payment with `Idempotency-Key: abc-123` and gets a 504 Gateway Timeout. Two seconds later the user edits the cart to $75, and a client bug reuses `abc-123`. What should the server do?",
+          "options": [
+            "Return the cached $50 receipt because the key matched",
+            "Execute a new $75 charge and overwrite the cached key",
+            "Reject the request with an error (such as 422) because the payload hash does not match the original request",
+            "Refund the $50 charge automatically and create a $75 charge"
+          ],
+          "answer": 2,
+          "explanation": "Reusing an idempotency key with different parameters is a client bug. Comparing a cryptographic hash of the request payload catches the mismatch and prevents silently returning a $50 receipt for a $75 request."
+        },
+        {
+          "type": "quiz",
+          "id": "idempotency-q2",
+          "question": "Your payment handler uses Redis (`SETNX`) for idempotency keys and PostgreSQL for ledger writes. What happens if PostgreSQL commits the charge, and then the app server crashes before writing the cached response back to Redis (or Redis evicts the key)?",
+          "options": [
+            "The next retry executes a second charge in PostgreSQL because Redis has no record of the completed key",
+            "PostgreSQL automatically rolls back the committed charge",
+            "Redis replays the response from its write-ahead log",
+            "The HTTP client detects the duplicate and cancels the retry"
+          ],
+          "answer": 0,
+          "explanation": "Separating the idempotency store from the system of record creates a dual-write window. Putting the idempotency record in the same PostgreSQL transaction as the ledger mutation—or enforcing a unique constraint on `(tenant_id, idempotency_key)` in the ledger itself—eliminates that gap."
+        },
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Idempotency key",
+              "definition": "A client-generated unique identifier scoped to one logical operation so retries execute the side effect at most once."
+            },
+            {
+              "term": "Payload fingerprint",
+              "definition": "A hash of method, path, and canonical request body stored with the key to detect accidental key reuse across different requests."
+            },
+            {
+              "term": "Atomic claim",
+              "definition": "Acquiring ownership of a key in a single database operation (such as `INSERT ... ON CONFLICT`) so concurrent retries cannot race."
+            },
+            {
+              "term": "Key TTL",
+              "definition": "Retention window (often 24 hours) after which keys expire; must exceed the longest possible client retry window."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "compute-trapped-backlog",
+      "title": "Buffered backlog between burst peaks",
+      "summary": "Use converging two pointers in O(n) time and O(1) extra space to compute how much delayed work sits trapped in valleys between higher throughput peaks.",
+      "estimatedMinutes": 13,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "coding-interviews",
+        "data-pipelines"
+      ],
+      "learningObjectives": [
+        "Express per-bucket trapped capacity as min(leftMax, rightMax) - height[i]",
+        "Maintain converging two-pointer invariants to eliminate O(n) prefix/suffix arrays",
+        "Compare converging two pointers with prefix/suffix max arrays and monotonic stacks"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "dsa-two-pointers",
+        "dsa-complexity"
+      ],
+      "objectiveIds": [
+        "dsa-two-pointers-implement",
+        "dsa-complexity-analyse"
+      ],
+      "type": "dsa",
+      "problem": {
+        "statement": "An ingestion pipeline records non-negative throughput capacities across `n` one-minute buckets in an integer array `heights`. A valley between taller flanking peaks can buffer delayed backlog without spilling over: above bucket `i`, the buffered capacity is `max(0, min(leftMax[i], rightMax[i]) - heights[i])`, where `leftMax[i]` is the maximum value in `heights[0..i]` and `rightMax[i]` is the maximum value in `heights[i..n-1]`.\n\nImplement `computeTrappedBacklog(heights)` to return the **total buffered backlog** across all buckets in `O(n)` time and `O(1)` extra space.",
+        "constraints": [
+          "0 ≤ heights.length ≤ 10⁵",
+          "0 ≤ heights[i] ≤ 10⁴",
+          "All values are non-negative integers"
+        ],
+        "examples": [
+          {
+            "input": "heights = [0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]",
+            "output": "6",
+            "explanation": "Valleys trap 1 unit at index 2, 1 at index 4, 2 at index 5, 1 at index 6, and 1 at index 9 (total 6)."
+          },
+          {
+            "input": "heights = [4, 2, 0, 3, 2, 5]",
+            "output": "9",
+            "explanation": "Every interior bucket is bounded by height 4 on the left and 5 on the right, holding (4-2) + (4-0) + (4-3) + (4-2) = 9."
+          },
+          {
+            "input": "heights = [1, 2, 3, 4]",
+            "output": "0",
+            "explanation": "Monotonically increasing peaks have no right-hand wall to trap backlog."
+          }
+        ],
+        "patterns": [
+          "Two pointers",
+          "Monotonic stack / deque"
+        ],
+        "hints": [
+          "At any index i, the water level is determined by the smaller of leftMax[i] and rightMax[i].",
+          "If heights[left] <= heights[right], then the global right peak seen so far (or heights[right] itself) is at least as tall as heights[left]. Does left still depend on anything unvisited in the middle?",
+          "Advance whichever pointer sits at the smaller height, updating its side's running maximum and adding the difference when heights[ptr] < sideMax."
+        ],
+        "functionName": "computeTrappedBacklog",
+        "params": [
+          "heights"
+        ],
+        "starterCode": "function computeTrappedBacklog(heights) {\n  // Your code here\n  return 0;\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                0,
+                1,
+                0,
+                2,
+                1,
+                0,
+                1,
+                3,
+                2,
+                1,
+                2,
+                1
+              ]
+            ],
+            "expected": 6,
+            "label": "multi-basin profile"
+          },
+          {
+            "args": [
+              [
+                4,
+                2,
+                0,
+                3,
+                2,
+                5
+              ]
+            ],
+            "expected": 9,
+            "label": "single wide basin"
+          },
+          {
+            "args": [
+              []
+            ],
+            "expected": 0,
+            "label": "empty array"
+          },
+          {
+            "args": [
+              [
+                5
+              ]
+            ],
+            "expected": 0,
+            "label": "single bucket"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            ],
+            "expected": 0,
+            "label": "strictly increasing"
+          },
+          {
+            "args": [
+              [
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            ],
+            "expected": 0,
+            "label": "strictly decreasing"
+          },
+          {
+            "args": [
+              [
+                3,
+                0,
+                3
+              ]
+            ],
+            "expected": 3,
+            "label": "simple symmetric valley"
+          },
+          {
+            "args": [
+              [
+                3,
+                3,
+                3
+              ]
+            ],
+            "expected": 0,
+            "label": "flat plateau"
+          },
+          {
+            "args": [
+              [
+                2,
+                0,
+                2,
+                0,
+                2
+              ]
+            ],
+            "expected": 4,
+            "label": "two equal basins"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Maintain `left = 0`, `right = heights.length - 1`, and running boundary maxima `leftMax` and `rightMax`. At each step, compare `heights[left]` and `heights[right]`. When `heights[left] <= heights[right]`, we know a wall at least as tall as `leftMax` (or `heights[right] >= heights[left]`) exists somewhere on the right—because `leftMax` only grows from values already compared against the right side, `leftMax <= heights[right]` whenever `heights[left] < leftMax`. Thus `leftMax` is guaranteed to be the limiting side for `left`: if `heights[left] >= leftMax` we raise `leftMax`, otherwise we add `leftMax - heights[left]`, and advance `left`. The `heights[right] < heights[left]` case is symmetric.",
+        "code": "function computeTrappedBacklog(heights) {\n  let left = 0;\n  let right = heights.length - 1;\n  let leftMax = 0;\n  let rightMax = 0;\n  let total = 0;\n\n  while (left < right) {\n    if (heights[left] <= heights[right]) {\n      if (heights[left] >= leftMax) {\n        leftMax = heights[left];\n      } else {\n        total += leftMax - heights[left];\n      }\n      left += 1;\n    } else {\n      if (heights[right] >= rightMax) {\n        rightMax = heights[right];\n      } else {\n        total += rightMax - heights[right];\n      }\n      right -= 1;\n    }\n  }\n\n  return total;\n}",
+        "time": "O(n). Each index is visited at most once as left and right converge.",
+        "space": "O(1) extra space—only four integer variables.",
+        "alternatives": [
+          {
+            "name": "Prefix and suffix maximum arrays",
+            "time": "O(n)",
+            "space": "O(n)",
+            "note": "Precompute `leftMax[i]` left-to-right and `rightMax[i]` right-to-left, then sum `min(leftMax[i], rightMax[i]) - heights[i]`. Easier to see at a glance, at the cost of two O(n) arrays."
+          },
+          {
+            "name": "Monotonic decreasing stack",
+            "time": "O(n)",
+            "space": "O(n)",
+            "note": "Push indices while heights decrease; when a taller bar arrives, pop each lower floor and add horizontal slices `(min(leftWall, rightWall) - floor) * width`. Useful when streaming left-to-right without knowing the right end."
+          }
+        ],
+        "mistakes": [
+          "Advancing the larger pointer instead of the smaller one—only the smaller side has a guaranteed bound on the opposite side.",
+          "Using `leftMax - heights[left]` without clamping or updating `leftMax` first, which can subtract a negative number.",
+          "Forgetting to check `heights.length < 3`, though `while (left < right)` naturally returns `0` for length 0 or 1."
+        ]
+      }
+    },
+    {
+      "id": "llm-eval-gate",
+      "title": "Design an LLM evaluation and regression-gate platform",
+      "summary": "Stop shipping prompt and model regressions blind. Build an eval platform that runs deterministic code checks plus debiased pairwise LLM judges, deduplicates repeated runs by content hash, and gates PR merges and prompt rollouts.",
+      "estimatedMinutes": 14,
+      "difficulty": "advanced",
+      "tags": [
+        "ai-evaluation",
+        "ai-platform",
+        "llm-systems",
+        "system-design",
+        "system-design-interviews"
+      ],
+      "learningObjectives": [
+        "Combine fast deterministic assertions with calibrated pairwise LLM-as-judge evaluations",
+        "Eliminate position bias via randomized A/B order and track judge drift against human labels",
+        "Use content-addressed caching and idempotency keys so eval retries do not double-bill inference tokens"
+      ],
+      "sources": [
+        {
+          "title": "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
+          "url": "https://arxiv.org/abs/2306.05685",
+          "publisher": "arXiv",
+          "publishedAt": null
+        },
+        {
+          "title": "OAK-Forge: Measuring and Mitigating Verdict Errors in AI-Infrastructure Agents",
+          "url": "https://arxiv.org/abs/2612.09760",
+          "publisher": "arXiv cs.DC",
+          "publishedAt": "2026-12-08"
+        }
+      ],
+      "conceptIds": [
+        "ai-evals",
+        "be-idempotency",
+        "be-queues-async"
+      ],
+      "objectiveIds": [
+        "ai-evals-design",
+        "ai-evals-judge",
+        "be-idempotency-design"
+      ],
+      "type": "system-design",
+      "lab": {
+        "prompt": "An engineering org of 120 engineers ships changes to 40 LLM features daily—prompt edits, retrieval tweaks, model upgrades, and tool schemas. Twice last month a prompt change passed unit tests and silently broke citation accuracy in production. Design an evaluation and regression-gate platform that runs PR-time smoke evals in under 3 minutes, nightly full suites across 50,000 test cases, supports pairwise LLM-as-judge without ground-truth labels, and audits judge calibration against human reviewers.",
+        "functional": [
+          "Versioned datasets of golden cases (inputs, tool mocks, deterministic assertions, and optional reference outputs) plus production failure traces promoted into regression cases.",
+          "Two-tier execution: fast deterministic assertions (schema validity, regex, tool-call arguments, exact citation IDs) before invoking expensive LLM judges.",
+          "Pairwise A/B LLM-as-judge mode that compares candidate vs baseline outputs in both `(A, B)` and `(B, A)` orders to cancel position bias.",
+          "CI/CD regression gate returning PASS, WARN, or BLOCK per suite policy, plus a calibration loop comparing judge verdicts against weekly human-labelled slices."
+        ],
+        "nonFunctional": [
+          "PR smoke suite (500 cases) finishes in <= 3 minutes at p95; nightly full suites (50,000 cases) finish within 45 minutes.",
+          "Idempotent step execution: worker crashes or rate-limit retries reuse completed item results instead of re-running candidate or judge inference.",
+          "Reproducible verdicts: every run pins dataset hash, prompt/code SHA, model snapshot, decoding params (temperature=0), and judge rubric version.",
+          "Judge calibration drift (Cohen's kappa or agreement with human labels) is surfaced before any gate blocks deploys."
+        ],
+        "capacity": {
+          "writesPerDay": 250000,
+          "readWriteRatio": 8,
+          "bytesPerRecord": 4000,
+          "retentionYears": 2,
+          "peakFactor": 5,
+          "note": "Assumptions: 100 PR smoke runs/day × 500 cases = 50,000 item results, plus 4 nightly suites × 50,000 cases = 200,000 item results → ~250,000 item verdicts/day (~3/s average, ~15/s during PR peak, and bursty nightly batches). At ~4 KB per compressed prompt+output+rationale record, that is ~1 GB/day (~730 GB over 2 years), with raw blobs offloaded to object storage and metadata/scores in Postgres. Token budget is the dominant cost: 250k cases × ~1,500 tokens candidate + ~2,000 tokens dual-order judge = ~875M tokens/day without caching; content-addressed caching on `(input_hash, candidate_sha, model, params)` cuts repeated baseline and unchanged-case runs by 50–70%."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Gate & execution pipeline",
+            "description": "CI triggers a pinned eval run, checks the content-addressed cache, runs deterministic graders first, and enqueues LLM inference."
+          },
+          {
+            "id": "scale",
+            "label": "Idempotent workers & dual-order judges",
+            "description": "Async workers pace candidate and judge calls with token-bucket rate limits, idempotency keys, and randomized (A, B)/(B, A) swapping."
+          },
+          {
+            "id": "resilience",
+            "label": "Calibration & production feedback",
+            "description": "Human audit slices measure judge drift, production failures promote into datasets, and transient judge outages degrade gracefully."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "ci-client",
+            "label": "CI / Release Pipeline",
+            "kind": "client",
+            "stage": "core",
+            "x": 8,
+            "y": 25,
+            "responsibility": "Submits eval runs on PRs and model upgrades with commit SHA, suite ID, and idempotency key.",
+            "details": [
+              "Passes `Idempotency-Key: {repo}:{sha}:{suite}:{dataset_hash}` so CI retries attach to the existing run.",
+              "Polls or receives webhook callback for PASS / WARN / BLOCK."
+            ]
+          },
+          {
+            "id": "eval-api",
+            "label": "Eval Control API",
+            "kind": "service",
+            "stage": "core",
+            "x": 30,
+            "y": 25,
+            "responsibility": "Resolves dataset snapshots, fans out case tasks, and computes aggregate pass rates and gate verdicts.",
+            "details": [
+              "Pins immutable dataset versions so mid-run edits never skew comparisons.",
+              "Computes confidence intervals / McNemar significance on pairwise win rates before blocking."
+            ]
+          },
+          {
+            "id": "result-cache",
+            "label": "Content-Addressed Cache",
+            "kind": "cache",
+            "stage": "core",
+            "x": 52,
+            "y": 25,
+            "responsibility": "Caches candidate outputs and deterministic scores keyed by `(case_hash, config_hash)`.",
+            "details": [
+              "Baseline outputs for unchanged prompts are fetched in <5 ms instead of re-calling the LLM.",
+              "Tracks cache hit rate per run so baseline cost stays near zero."
+            ]
+          },
+          {
+            "id": "task-queue",
+            "label": "Eval Task Queue",
+            "kind": "queue",
+            "stage": "scale",
+            "x": 74,
+            "y": 25,
+            "responsibility": "Buffers case tasks by priority tier (interactive PR smoke vs nightly batch) with DLQ for poisoned inputs.",
+            "details": [
+              "PR smoke runs jump ahead of nightly sweeps via separate priority queues.",
+              "Carries `(run_id, case_id, attempt)` for idempotent worker commits."
+            ]
+          },
+          {
+            "id": "eval-workers",
+            "label": "Grader & Judge Workers",
+            "kind": "worker",
+            "stage": "scale",
+            "x": 94,
+            "y": 25,
+            "responsibility": "Executes deterministic checks first, invokes candidate models, and runs swapped-order pairwise LLM judges.",
+            "details": [
+              "Short-circuits: if JSON schema or tool-arg validation fails, skips the judge call.",
+              "Runs `(candidate, baseline)` and `(baseline, candidate)`; disagreements are marked `tie` or routed to human review."
+            ]
+          },
+          {
+            "id": "dataset-store",
+            "label": "Dataset & Trace Store",
+            "kind": "storage",
+            "stage": "core",
+            "x": 8,
+            "y": 75,
+            "responsibility": "Stores immutable JSONL dataset versions, full prompt/response transcripts, and promoted production failure traces.",
+            "details": [
+              "Content-addressed parquet/JSONL snapshots in object storage.",
+              "PII scrubbing runs before production traces are promoted into shared eval sets."
+            ]
+          },
+          {
+            "id": "results-db",
+            "label": "Runs & Verdicts DB",
+            "kind": "database",
+            "stage": "core",
+            "x": 30,
+            "y": 75,
+            "responsibility": "Relational store for run metadata, per-case verdicts, and unique constraint `(run_id, case_id, stage)`.",
+            "details": [
+              "Unique key ensures retried tasks upsert cleanly without inflating sample counts.",
+              "Partitioned by month; hot queries serve PR diff tables."
+            ]
+          },
+          {
+            "id": "judge-gateway",
+            "label": "Model & Judge Gateway",
+            "kind": "edge",
+            "stage": "scale",
+            "x": 52,
+            "y": 75,
+            "responsibility": "Applies token-bucket rate limits, retries with jitter on 429/503, and switches to backup judge provider on outage.",
+            "details": [
+              "Enforces temperature=0 and seed where supported to minimize judge variance.",
+              "Tracks token spend per team and circuit-breaks runaway loops."
+            ]
+          },
+          {
+            "id": "calibration-svc",
+            "label": "Calibration & Drift Monitor",
+            "kind": "worker",
+            "stage": "resilience",
+            "x": 74,
+            "y": 75,
+            "responsibility": "Continuously compares judge verdicts against a human-labelled gold slice and flags position bias or rubric drift.",
+            "details": [
+              "Computes position-swap inconsistency rate and human-judge agreement weekly.",
+              "Disables hard PR blocking and falls back to WARN if judge agreement drops below threshold."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "ci-client",
+            "to": "eval-api",
+            "label": "POST /runs"
+          },
+          {
+            "from": "eval-api",
+            "to": "dataset-store",
+            "label": "resolve cases"
+          },
+          {
+            "from": "eval-api",
+            "to": "result-cache",
+            "label": "lookup baseline"
+          },
+          {
+            "from": "eval-api",
+            "to": "task-queue",
+            "label": "enqueue misses"
+          },
+          {
+            "from": "task-queue",
+            "to": "eval-workers",
+            "label": "dispatch"
+          },
+          {
+            "from": "eval-workers",
+            "to": "judge-gateway",
+            "label": "candidate + judge"
+          },
+          {
+            "from": "eval-workers",
+            "to": "results-db",
+            "label": "idempotent upsert"
+          },
+          {
+            "from": "eval-workers",
+            "to": "result-cache",
+            "label": "populate"
+          },
+          {
+            "from": "eval-api",
+            "to": "results-db",
+            "label": "aggregate verdict"
+          },
+          {
+            "from": "calibration-svc",
+            "to": "results-db",
+            "label": "audit agreement"
+          }
+        ],
+        "flows": [
+          {
+            "id": "pr-regression-gate",
+            "label": "PR smoke eval with baseline cache hit and dual-order judging",
+            "steps": [
+              {
+                "from": "ci-client",
+                "to": "eval-api",
+                "label": "1. Submit PR smoke run (sha=9f2a, suite=rag-citations, Idempotency-Key)"
+              },
+              {
+                "from": "eval-api",
+                "to": "result-cache",
+                "label": "2. Hit baseline outputs for prod SHA; only candidate sha=9f2a needs inference"
+              },
+              {
+                "from": "eval-api",
+                "to": "task-queue",
+                "label": "3. Enqueue 500 cases to high-priority PR queue"
+              },
+              {
+                "from": "eval-workers",
+                "to": "judge-gateway",
+                "label": "4. Run candidate, pass deterministic schema/citation checks, then judge (A,B) and (B,A)"
+              },
+              {
+                "from": "eval-workers",
+                "to": "results-db",
+                "label": "5. Upsert per-case verdict; Eval API returns BLOCK on statistically significant drop"
+              }
+            ]
+          },
+          {
+            "id": "calibration-drift-check",
+            "label": "Weekly judge calibration against human labels",
+            "steps": [
+              {
+                "from": "dataset-store",
+                "to": "eval-api",
+                "label": "1. Load 300 human-annotated pairwise gold pairs"
+              },
+              {
+                "from": "eval-workers",
+                "to": "judge-gateway",
+                "label": "2. Score pairs with current judge model + rubric"
+              },
+              {
+                "from": "calibration-svc",
+                "to": "results-db",
+                "label": "3. Compare judge agreement and position-flip rate; alert if below threshold"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "judge-provider-429",
+            "label": "Judge model rate-limited or degraded during peak PR hours",
+            "affected": [
+              "judge-gateway",
+              "eval-workers",
+              "ci-client"
+            ],
+            "impact": "PR smoke runs exceed the 3-minute SLA and block merges across teams.",
+            "mitigation": "Run deterministic checks first (zero judge tokens), reserve a dedicated PR quota separate from nightly batch jobs, and fall back to WARN (never silently PASS) if judge outage exceeds 5 minutes."
+          },
+          {
+            "id": "position-or-verbosity-bias",
+            "label": "LLM judge prefers longer or first-listed answers over accurate ones",
+            "affected": [
+              "eval-workers",
+              "calibration-svc"
+            ],
+            "impact": "Verbose, hallucinating prompts beat concise, grounded prompts in pairwise runs.",
+            "mitigation": "Swap `(A, B)` and `(B, A)` positions on every pair, penalize verbosity in the rubric, verify exact citations deterministically before judging, and gate on human-slice calibration."
+          },
+          {
+            "id": "worker-crash-retry-storm",
+            "label": "Eval worker crashes mid-batch and retries already-judged items",
+            "affected": [
+              "task-queue",
+              "eval-workers",
+              "results-db"
+            ],
+            "impact": "Duplicate LLM calls burn token budget and double-count verdicts in the pass rate.",
+            "mitigation": "Content-addressed cache stores each completed `(case_hash, config_hash)` call, and `(run_id, case_id, stage)` unique keys make DB writes idempotent."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/v1/eval-runs",
+            "description": "Start or replay an idempotent eval run for a commit SHA, suite, and optional baseline SHA.",
+            "example": "{\"suite\":\"rag-citations-smoke\",\"candidateSha\":\"9f2a1c\",\"baselineSha\":\"main\",\"idempotencyKey\":\"repo:9f2a1c:rag-citations-smoke\"}"
+          },
+          {
+            "method": "GET",
+            "path": "/v1/eval-runs/{runId}",
+            "description": "Poll run progress, deterministic pass rate, pairwise win/tie/loss breakdown, and gate verdict (PASS/WARN/BLOCK)."
+          },
+          {
+            "method": "POST",
+            "path": "/v1/datasets/{suite}/cases",
+            "description": "Promote a scrubbed production failure trace into a pinned regression dataset version."
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "eval_run",
+            "note": "Idempotent run header keyed by `(idempotency_key)`.",
+            "fields": [
+              {
+                "name": "run_id",
+                "type": "uuid"
+              },
+              {
+                "name": "idempotency_key",
+                "type": "string",
+                "note": "unique"
+              },
+              {
+                "name": "suite_id",
+                "type": "string"
+              },
+              {
+                "name": "dataset_hash",
+                "type": "string"
+              },
+              {
+                "name": "candidate_sha",
+                "type": "string"
+              },
+              {
+                "name": "baseline_sha",
+                "type": "string"
+              },
+              {
+                "name": "verdict",
+                "type": "enum(running, pass, warn, block)"
+              }
+            ]
+          },
+          {
+            "name": "eval_item_verdict",
+            "note": "Unique on `(run_id, case_id)` so task retries never double-count.",
+            "fields": [
+              {
+                "name": "run_id",
+                "type": "uuid"
+              },
+              {
+                "name": "case_id",
+                "type": "string"
+              },
+              {
+                "name": "deterministic_pass",
+                "type": "boolean"
+              },
+              {
+                "name": "judge_ab",
+                "type": "enum(win, tie, loss, skipped)"
+              },
+              {
+                "name": "judge_ba",
+                "type": "enum(win, tie, loss, skipped)"
+              },
+              {
+                "name": "final_outcome",
+                "type": "enum(win, tie, loss, fail)"
+              },
+              {
+                "name": "transcript_uri",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "grading-order",
+            "question": "A suite has both JSON-schema/citation rules and an LLM judge rubric for tone and faithfulness. In what order should they run?",
+            "options": [
+              {
+                "label": "Run deterministic checks first; only invoke the LLM judge on cases that pass deterministic checks",
+                "verdict": "strong",
+                "feedback": "Deterministic checks cost microseconds and zero tokens. Failing early saves judge spend and stops broken JSON from confusing the judge."
+              },
+              {
+                "label": "Run only the LLM judge and include schema rules inside its prompt",
+                "verdict": "weak",
+                "feedback": "Asking an LLM to validate JSON or exact IDs is slower, costlier, and probabilistic."
+              },
+              {
+                "label": "Run deterministic checks and the LLM judge in parallel on every case",
+                "verdict": "workable",
+                "feedback": "Slightly lowers latency for passing cases, but wastes judge tokens on outputs that already failed hard assertions."
+              }
+            ]
+          },
+          {
+            "id": "position-bias-handling",
+            "question": "In pairwise evaluation without ground truth, how do you stop a judge model from favoring whichever response appears first?",
+            "options": [
+              {
+                "label": "Always put the candidate first so any bias is consistent",
+                "verdict": "weak",
+                "feedback": "That inflates win rates artificially when comparing candidate vs baseline."
+              },
+              {
+                "label": "Evaluate both (candidate, baseline) and (baseline, candidate); count a win only when both orders agree, otherwise mark tie or escalate",
+                "verdict": "strong",
+                "feedback": "Dual-order consistency cancels position bias directly and flags noisy, borderline pairs for inspection."
+              },
+              {
+                "label": "Randomly assign A/B order once per pair",
+                "verdict": "workable",
+                "feedback": "Halves cost and removes aggregate bias on large sets, though individual case verdicts remain noisy."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Judge model TPM/RPM quotas during end-of-day PR rushes when 20 engineers push simultaneously.",
+          "Baseline re-execution waste if candidate and baseline outputs are not cached by `(case_hash, config_hash)`.",
+          "Judge rubric drift when a provider silently updates a model alias unless exact dated model snapshots are pinned."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Dual-order `(A,B)` + `(B,A)` judging vs single randomized order",
+            "pro": "Eliminates per-case position bias and exposes ambiguous pairs via disagreement.",
+            "con": "Doubles judge token cost and latency—mitigated by running dual-order on changed slices or borderline cases."
+          },
+          {
+            "choice": "Pairwise comparison vs absolute 1–5 scoring",
+            "pro": "Much higher human agreement on open-ended tasks where no single ground-truth reference exists.",
+            "con": "Requires a baseline run to compare against, and gives relative rather than absolute quality trends over months."
+          }
+        ],
+        "interviewPoints": [
+          "Separate deterministic assertions (schemas, regex, exact citations) from probabilistic LLM-as-judge checks.",
+          "Pin dataset hash, prompt SHA, decoding parameters, and exact judge model snapshot for reproducibility.",
+          "Mitigate position bias with `(A,B)`/`(B,A)` swaps and calibrate judges weekly against human labels.",
+          "Use content-addressed caching and idempotent run keys so CI retries neither double-count nor double-bill."
+        ]
+      }
+    },
+    {
+      "id": "llm-evals-no-ground-truth",
+      "title": "LLM evals without ground truth: decoding variance, pairwise judges, and verdict noise",
+      "summary": "Why single-run LLM outputs vary across hardware and decoding paths, how pairwise judges replace missing reference answers, and why verdict noise breaks automated gates unless controlled.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "ai-evaluation",
+        "llm-systems",
+        "ai-engineering",
+        "ai-observability"
+      ],
+      "learningObjectives": [
+        "Explain why autoregressive sampling and hardware/batching differences cause non-determinism",
+        "Use pairwise judges with position swapping and human calibration when reference answers do not exist"
+      ],
+      "sources": [
+        {
+          "title": "SamePath: Full-Stack Deterministic LLM Inference Across GPU Generations and Vendors",
+          "url": "https://arxiv.org/abs/2612.11575",
+          "publisher": "arXiv cs.DC",
+          "publishedAt": "2026-12-08"
+        },
+        {
+          "title": "OAK-Forge: Measuring and Mitigating Verdict Errors in AI-Infrastructure Agents",
+          "url": "https://arxiv.org/abs/2612.09760",
+          "publisher": "arXiv cs.DC",
+          "publishedAt": "2026-12-08"
+        },
+        {
+          "title": "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
+          "url": "https://arxiv.org/abs/2306.05685",
+          "publisher": "arXiv",
+          "publishedAt": null
+        }
+      ],
+      "conceptIds": [
+        "ai-llm-fundamentals",
+        "ai-evals"
+      ],
+      "objectiveIds": [
+        "ai-llm-decoding",
+        "ai-evals-judge"
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When an LLM generates text, it predicts a probability distribution over the vocabulary one token at a time and samples from it. Temperature controls how flat that distribution is: higher temperature amplifies tail choices, while even greedy decoding (`temperature = 0`) can diverge across runs because floating-point reduction order shifts with batch size, kernel schedule, and GPU generation—an issue highlighted by recent determinism work such as SamePath.\n\nBecause open-ended summaries, plans, and explanations have many valid phrasings, exact-string matching fails even when the model is right. Without ground-truth labels, teams reach for **LLM-as-a-judge**: asking a strong model to score or compare outputs against a rubric."
+        },
+        {
+          "type": "heading",
+          "text": "Why pairwise comparison beats raw 1–5 scores"
+        },
+        {
+          "type": "prose",
+          "text": "Absolute 1–5 rubrics drift easily: a model upgrade shifts what \"4 out of 5\" feels like, and small prompt edits rarely move the mean cleanly. **Pairwise judging** asks a narrower question: *given the same input and rubric, is candidate B better than baseline A, worse, or tied?* Humans agree far more consistently on pairwise preference than on point scales, and so do judge models—provided you swap `(A, B)` and `(B, A)` to neutralize position bias and check that the judge does not reward mere length."
+        },
+        {
+          "type": "callout",
+          "tone": "note",
+          "title": "Verdict errors compound under selection",
+          "text": "Recent analysis of automated AI-infrastructure judges (OAK-Forge) separates verdict error into hardware noise, adaptive-selection bias (picking the lucky winner of repeated noisy trials), and runtime issues. The same lesson holds for prompt tuning: if you test 20 prompt variants on a noisy 50-item eval and pick the highest scorer, you mostly selected for noise unless you hold out a fresh test slice and measure variance."
+        },
+        {
+          "type": "quiz",
+          "id": "evals-brief-q1",
+          "question": "You set `temperature = 0` on your eval runner, yet two runs on the same prompt and checkpoint still produce slightly different outputs across two different GPU pools. What is the likeliest explanation?",
+          "options": [
+            "Greedy decoding still samples randomly 5% of the time",
+            "Floating-point accumulation order varies across kernels, batch sizes, and GPU architectures, flipping near-tied logits",
+            "The KV cache ignores `temperature = 0` on multi-turn prompts",
+            "Tokenizers produce different token IDs on different GPUs"
+          ],
+          "answer": 1,
+          "explanation": "Non-associative floating-point additions across different GPU kernels, parallel reductions, and batch sizes shift logits slightly; when two top tokens are nearly tied, greedy argmax flips."
+        }
+      ]
+    },
+    {
+      "id": "idempotent-data-pipelines",
+      "title": "Idempotent data pipelines: why 'exactly-once' still needs MERGE and atomic swaps",
+      "summary": "Broker 'exactly-once' settings rarely extend all the way into your warehouse. Re-runnable pipelines rely on deterministic partition overwrites, natural-key MERGEs, and atomic table snapshots.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "data-pipelines",
+        "data-warehousing",
+        "data-quality",
+        "event-streaming",
+        "sql"
+      ],
+      "learningObjectives": [
+        "Explain why broker-level exactly-once guarantees do not prevent duplicate warehouse rows after external sink retries",
+        "Choose between partition replacement (INSERT OVERWRITE / Iceberg snapshot) and key-based MERGE for backfills"
+      ],
+      "sources": [
+        {
+          "title": "Apache Kafka Documentation: Delivery Semantics",
+          "url": "https://kafka.apache.org/documentation/",
+          "publisher": "Apache Software Foundation",
+          "publishedAt": null
+        },
+        {
+          "title": "Apache Iceberg Table Format Specification",
+          "url": "https://iceberg.apache.org/spec/",
+          "publisher": "Apache Software Foundation",
+          "publishedAt": null
+        }
+      ],
+      "conceptIds": [
+        "ds-cdc-outbox",
+        "be-idempotency"
+      ],
+      "objectiveIds": [
+        "ds-outbox-design"
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "When an orchestrator retries a failed ETL task—or a Kafka consumer restarts before committing its offset—the pipeline processes the same batch a second time. If the sink runs a plain `INSERT INTO warehouse_orders`, every retry quietly doubles revenue metrics.\n\nKafka's transactional producer and read-process-write APIs provide exactly-once processing *inside* Kafka topics, because offsets and output messages commit in one coordinator transaction. As soon as a job writes outside the broker—to S3 Parquet files, Snowflake, Postgres, or a vector index—you are back to **at-least-once delivery** unless the sink commit itself is idempotent."
+        },
+        {
+          "type": "comparison",
+          "caption": "Two patterns that make batch and streaming sinks safe to retry",
+          "columns": [
+            "Pattern",
+            "How it stays idempotent",
+            "Best when"
+          ],
+          "rows": [
+            [
+              "Partition replace (atomic swap)",
+              "Write the full partition (`dt=2026-12-09`) to staging, then atomically swap the Iceberg/Delta snapshot pointer.",
+              "Deterministic batch windows where all records for a date/hour are recomputed."
+            ],
+            [
+              "Keyed `MERGE` / `UPSERT`",
+              "Match on a natural or outbox `event_id` (plus `updated_at` / sequence) so replayed events update in place instead of appending.",
+              "Streaming CDC and late-arriving updates scattered across many historical partitions."
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "warning",
+          "title": "Watch out for non-deterministic transforms",
+          "text": "Even an atomic partition swap is not reproducible if the SQL calls `CURRENT_TIMESTAMP()` or `RANDOM()` without pinning the logical `run_date` parameter. Pass the schedule window (`logical_date`) explicitly so a backfill three weeks later produces the exact same rows."
+        },
+        {
+          "type": "quiz",
+          "id": "pipeline-idempotency-q1",
+          "question": "A Spark job reads yesterday's events from Kafka and appends rows to an Iceberg table partitioned by `event_date`. It crashes after writing 80% of the files to S3, retries, and succeeds. Which approach prevents duplicate rows on retry?",
+          "options": [
+            "Turning on `enable.idempotence=true` on the upstream Kafka producer",
+            "Staging the partition's files under an uncommitted Iceberg snapshot and using `ReplacePartitions` / dynamic partition overwrite on commit",
+            "Increasing the Spark driver memory so the job never crashes",
+            "Running `SELECT DISTINCT *` in every downstream dashboard query"
+          ],
+          "answer": 1,
+          "explanation": "Producer idempotence only protects writes into Kafka, not from Spark into Iceberg. Writing to an uncommitted Iceberg snapshot and committing an atomic partition replacement ensures partial failed attempts are invisible and retries yield one clean partition."
+        }
+      ]
+    },
+    {
+      "id": "prefix-cache-overload-salt",
+      "title": "When prefix caching turns an LLM server metastable under overload",
+      "summary": "Prefix caching cuts time-to-first-token for multi-turn agents, but sharing GPU HBM between active decode requests and cached prefixes creates a vicious cycle under overload—making fail-fast admission critical.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "llm-inference",
+        "model-serving",
+        "inference-optimization",
+        "gpu-computing",
+        "ai-platform"
+      ],
+      "learningObjectives": [
+        "Explain how HBM contention between running requests and prefix KV cache causes metastable collapse",
+        "Apply fail-fast session admission to protect prefix hit rates under overload"
+      ],
+      "sources": [
+        {
+          "title": "SALT: Fail-Fast Session Admission for Prefix-Cached LLM Serving under Overload",
+          "url": "https://arxiv.org/abs/2612.11196",
+          "publisher": "arXiv cs.DC",
+          "publishedAt": "2026-12-08"
+        }
+      ],
+      "conceptIds": [
+        "aiinf-kv-cache",
+        "be-backpressure"
+      ],
+      "objectiveIds": [
+        "aiinf-kv-cache-explain",
+        "be-backpressure-design"
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Agentic coding and tool-use workloads send long, multi-turn conversations where each turn appends a few hundred tokens to a shared 20k–100k token history. **Prefix caching** keeps those earlier turns' key-value (KV) tensors in GPU HBM so the server does not recompute prefill from scratch on every turn.\n\nBut a new arXiv paper (**SALT**) highlights a subtle trap: on an inference node, GPU HBM holds *both* the active running requests and the cached prefix blocks that make them fast. Under normal load that sharing works smoothly. Under overload, it can flip the server into a **metastable state**."
+        },
+        {
+          "type": "list",
+          "style": "number",
+          "items": [
+            "**Load rises:** More sessions enter the scheduler, claiming KV blocks for active decode.",
+            "**Cache shrinks:** To make room for active requests, the engine evicts cached prefix blocks from other sessions.",
+            "**Recompute explodes:** When those sessions send their next turn, they hit a cache miss and must rerun full prefill compute—making every turn slower and holding active slots even longer.",
+            "**Throughput collapses:** Higher occupancy forces even more evictions, locking the node into low throughput long after the burst ends."
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Admit sessions you can finish, shed the rest fast",
+          "text": "Queueing or admitting every arriving turn starves everyone's prefix cache. Fail-fast session admission rejects excess new sessions at the door (returning `429` immediately so a client or router can try another healthy replica) instead of letting one overloaded node thrash its own KV cache."
+        },
+        {
+          "type": "quiz",
+          "id": "salt-kv-q1",
+          "question": "Why does admitting more concurrent multi-turn sessions past GPU HBM saturation reduce total token throughput instead of just increasing latency linearly?",
+          "options": [
+            "Evicting cached prefix blocks forces future turns to recompute full prefills, consuming compute and extending occupancy",
+            "GPU clock speed throttles automatically whenever HBM exceeds 80%",
+            "Prefix caching disables continuous batching when queues grow",
+            "Each evicted KV block permanently leaks VRAM until the pod restarts"
+          ],
+          "answer": 0,
+          "explanation": "Active requests displace prefix-cache blocks in the same HBM pool; cache misses turn cheap incremental prefills into expensive full-history recomputations, amplifying congestion."
+        }
+      ]
+    },
+    {
+      "id": "radar-kueue-karpenter",
+      "title": "Kueue + Karpenter CapacityBuffers: capacity-aware admission for AI/ML jobs",
+      "summary": "Kueue v0.21 integrates with Karpenter via CapacityBuffers so batch and AI/ML jobs are not admitted before the autoscaler confirms node capacity is ready.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "kubernetes",
+        "cloud",
+        "devops",
+        "ai-platform"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Kueue Now Works with Karpenter: Capacity-Aware Admission with CapacityBuffers",
+          "url": "https://kubernetes.io/blog/2026/12/08/kueue-karpenter-capacitybuffers",
+          "publisher": "Kubernetes Blog",
+          "publishedAt": "2026-12-08"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Previously, Kueue could admit a multi-pod training or batch job into the cluster before Karpenter had provisioned nodes for it—leaving pods stuck Pending and blocking quota from smaller jobs that could already run.",
+      "takeaways": [
+        "Kueue decides *when* queued batch and AI/ML workloads can start; Karpenter provisions the underlying nodes.",
+        "Kueue v0.21 adds a `CapacityBuffer` admission check so Kueue asks Karpenter for capacity and waits until nodes are ready before admitting the job.",
+        "Reduces head-of-line quota starvation on bursty GPU and batch Kubernetes clusters."
+      ],
+      "relatedConcepts": [
+        "Batch job queueing",
+        "Cluster autoscaling",
+        "Head-of-line blocking"
+      ]
+    },
+    {
+      "id": "radar-meltwater-graviton4",
+      "title": "Meltwater's 300+ node Elasticsearch warm tier doubles throughput on Graviton4",
+      "summary": "Meltwater migrated its 300+ node Elasticsearch warm tier from Intel I3en to AWS Graviton4-based EC2 I8ge instances, reporting more than 2x performance with fewer nodes and zero code changes.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "cloud",
+        "system-design",
+        "data-engineering",
+        "databases"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "How Meltwater boosted Elasticsearch performance with AWS Graviton4",
+          "url": "https://aws.amazon.com/blogs/architecture/how-meltwater-boosted-elasticsearch-performance-with-aws-graviton4",
+          "publisher": "AWS Architecture Blog",
+          "publishedAt": "2026-12-07"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "For JVM-heavy search and analytics clusters, hardware generation jumps (CPU cores, memory bandwidth, NVMe throughput) often deliver bigger wins than micro-optimizing application code—and rolling node replacements let you test without rewriting.",
+      "takeaways": [
+        "Migrated the warm tier of a 300+ node Elasticsearch cluster from Intel I3en to Graviton4 EC2 I8ge instances.",
+        "Reported >2x performance with fewer nodes and lower cost, with no application code changes.",
+        "Good reminder in system-design reviews to check instance-generation and NVMe bottlenecks before re-architecting."
+      ],
+      "relatedConcepts": [
+        "Search index",
+        "JVM workloads",
+        "Warm storage tiering"
+      ]
+    },
+    {
+      "id": "radar-openrouter-tokens-2026",
+      "title": "What 3.13 quadrillion tokens on OpenRouter show about 2026 model usage",
+      "summary": "Stripe highlights an OpenRouter analysis of 3.13 quadrillion tokens across 209 billion requests (Dec 2025 – Nov 2026) tracking model mix, workloads, and token price shifts.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "ai-engineering",
+        "llm-systems",
+        "ai-platform",
+        "inference-optimization"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "What 3.13 quadrillion tokens processed on OpenRouter show about the AI economy in 2026",
+          "url": "https://stripe.com/blog/analyzing-quadrillions-of-tokens-processed-on-openrouter-2026",
+          "publisher": "Stripe Blog",
+          "publishedAt": "2026-12-08"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Multi-provider routing logs across 209 billion real requests show how production traffic actually distributes across models and price tiers—useful context when designing model routers and token budgets.",
+      "takeaways": [
+        "Dataset spans 3.13 quadrillion tokens and 209 billion requests from December 2025 through November 30, 2026.",
+        "Tracks shifts in model selection, real-world task mix, and token pricing across providers.",
+        "Underscores why multi-model routing and observability over token economics are core AI platform primitives."
+      ],
+      "relatedConcepts": [
+        "Model routing",
+        "Token economics",
+        "LLM gateways"
+      ]
+    },
+    {
+      "id": "radar-pg-cve-mcp",
+      "title": "pg-cve-mcp 2.0.1: giving coding agents curated PostgreSQL CVE intelligence via MCP",
+      "summary": "pg-cve-mcp exposes a manually curated PostgreSQL vulnerability, yanked-release, and EOL-upgrade dataset as five MCP tools for coding and ops assistants.",
+      "estimatedMinutes": 2,
+      "tags": [
+        "databases",
+        "security",
+        "ai-agents",
+        "devops"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "pg-cve-mcp 2.0.1 Released",
+          "url": "https://postgresql.org/about/news/pg-cve-mcp-201-released-3459",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-04"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Instead of letting an agent hallucinate minor-version upgrade advice from stale training weights, wrapping a curated, deterministic dataset in narrow read-only tools is how production agent integrations stay reliable.",
+      "takeaways": [
+        "Exposes the curated `PG_CVE` dataset (CVEs, yanked releases, known exploits, EOL-aware upgrade paths) via five agent-callable MCP tools.",
+        "Built for assistants such as Claude Desktop, Cursor, and opencode.",
+        "Clean example of replacing open-ended LLM recall with a grounded lookup tool."
+      ],
+      "relatedConcepts": [
+        "Tool use",
+        "Structured output",
+        "Supply-chain security"
+      ]
+    },
+    {
+      "id": "drill-dsa-patterns",
+      "title": "Name the pattern: ten problems, constraints first",
+      "summary": "Ten recognition reps prioritising your least recently practised patterns (two pointers, design a data structure, sliding window, heap/top-k, hashing, backtracking, bit manipulation, 2D DP) plus twists on prefix sums and Dijkstra.",
+      "estimatedMinutes": 8,
+      "difficulty": "intermediate",
+      "tags": [
+        "dsa",
+        "coding-interviews",
+        "pattern-recognition",
+        "algorithms"
+      ],
+      "learningObjectives": [
+        "Spot converging two-pointer, O(1) data-structure design, and bit-manipulation cues from constraints",
+        "Tell sliding window from prefix sums when negatives appear, and BFS from Dijkstra when weights vary"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "instructions": "Don't code yet. Read the constraints (`n ≤ 15`, `n ≤ 10^5`, `O(1) extra space`, `non-negative`, `sorted`) and pick the starting pattern.",
+      "items": [
+        {
+          "id": "sorted-pair-target",
+          "prompt": "Given a **sorted** array of `n ≤ 10^5` integers (which may include negatives) and a target `T`, return the 1-based indices of two elements that sum to `T`, using **O(1) extra space**.",
+          "options": [
+            "Hash map / set",
+            "Two pointers",
+            "Sliding window",
+            "Binary search on the answer"
+          ],
+          "answer": 1,
+          "pattern": "two-pointers",
+          "signal": "**Sorted** array plus pair sum plus **O(1) extra space**.",
+          "trap": "A hash map gives O(n) time too, but uses O(n) space—violating the O(1) space constraint. Converging pointers from both ends use sorted order directly.",
+          "explanation": "Start `l = 0, r = n - 1`. If `a[l] + a[r] > T` decrement `r`; if smaller increment `l`. O(n) time, O(1) space."
+        },
+        {
+          "id": "o1-randomized-set",
+          "prompt": "Build a request-sampling container supporting `insert(id)`, `remove(id)`, and `getRandom()` (uniform across active IDs), each in **expected O(1)** time. Up to `2 × 10^5` calls.",
+          "options": [
+            "Heap / top-k",
+            "Design a data structure",
+            "Trie",
+            "Backtracking"
+          ],
+          "answer": 1,
+          "pattern": "design-data-structure",
+          "signal": "Multiple operations that all require **O(1)**—no single standard container gives both O(1) lookup/delete and O(1) uniform random index.",
+          "trap": "A hash set cannot pick a uniform random element in O(1), and an array cannot delete from the middle in O(1). Pair them: array + hash map of `{id -> index}`, swapping the deleted slot with the last element.",
+          "explanation": "On `remove(id)`, look up its index in the map, overwrite it with `arr[arr.length - 1]`, update that moved item's index in the map, and pop the array in O(1)."
+        },
+        {
+          "id": "longest-k-distinct-events",
+          "prompt": "Given a stream log string of length `n ≤ 10^5`, find the length of the **longest contiguous** substring containing at most `k` distinct event codes.",
+          "options": [
+            "Sliding window",
+            "Prefix sums",
+            "DP, grid or two sequences",
+            "Two pointers"
+          ],
+          "answer": 0,
+          "pattern": "sliding-window",
+          "signal": "**Longest contiguous** substring with an upper bound (`at most k distinct`) that breaks monotonically as the window grows.",
+          "trap": "Prefix sums cannot track distinct-count bounds over arbitrary alphabets without O(n·Σ) work. A sliding window with a frequency map expands `right` and shrinks `left` whenever `map.size > k`.",
+          "explanation": "Each character enters and leaves the window once: O(n) time, O(k) space."
+        },
+        {
+          "id": "merge-k-sorted-shards",
+          "prompt": "You have `k ≤ 10^4` sorted timestamp streams from storage shards, totalling `N ≤ 10^5` events. Merge them into one globally sorted stream.",
+          "options": [
+            "Monotonic stack / deque",
+            "Heap / top-k",
+            "Topological sort",
+            "Intervals"
+          ],
+          "answer": 1,
+          "pattern": "heap-top-k",
+          "signal": "Repeatedly picking the smallest next item across `k` already-sorted streams.",
+          "trap": "Concatenating and sorting takes `O(N log N)`, ignoring that each shard is already sorted. A size-`k` min-heap takes `O(N log k)`.",
+          "explanation": "Push the head of each non-empty shard into a min-heap. Pop the earliest event, emit it, and push the next event from that same shard."
+        },
+        {
+          "id": "longest-consecutive-ids",
+          "prompt": "Given an **unsorted** array of `n ≤ 10^5` integer request IDs, return the length of the longest run of consecutive integer values (such as `101, 102, 103, 104`) in **O(n) expected time**.",
+          "options": [
+            "Sorting + two pointers",
+            "Union-find",
+            "Hash map / set",
+            "Binary search"
+          ],
+          "answer": 2,
+          "pattern": "hashing",
+          "signal": "Unsorted integers, consecutive-value lookup, and **O(n) time** (which rules out sorting).",
+          "trap": "Sorting takes `O(n log n)`. Putting all IDs into a hash set lets you start counting upward only from sequence heads (`!set.has(x - 1)`), visiting each ID at most twice.",
+          "explanation": "Only start a `while (set.has(cur + 1))` walk when `x - 1` is absent from the set. Total inner-loop steps across the entire array is O(n)."
+        },
+        {
+          "id": "all-valid-tool-combos",
+          "prompt": "Given `n ≤ 15` distinct candidate tools with positive weights and a budget `B`, return **every distinct combination** of tools (tools can be reused) whose weights sum to `B`.",
+          "options": [
+            "DP, knapsack / subset",
+            "Greedy",
+            "Backtracking",
+            "Bit manipulation"
+          ],
+          "answer": 2,
+          "pattern": "backtracking",
+          "signal": "**Return every distinct combination** plus small `n ≤ 15`.",
+          "trap": "DP counts how many combinations exist or finds the minimum weight, but when you must enumerate every actual list, DFS backtracking with a starting index (to avoid duplicate permutations) is required.",
+          "explanation": "Pass `startIdx` down the recursion so each branch picks tools in non-decreasing index order, pruning when `remaining < 0`."
+        },
+        {
+          "id": "single-unpaired-replica",
+          "prompt": "In a list of `n ≤ 10^5` shard IDs, every active shard appears **exactly twice** except one broken shard that appears once. Find it in `O(n)` time and **O(1) extra space**.",
+          "options": [
+            "Hash map / set",
+            "Bit manipulation",
+            "Heap / top-k",
+            "Prefix sums"
+          ],
+          "answer": 1,
+          "pattern": "bit-manipulation",
+          "signal": "Every element appears twice except one, plus **O(1) extra space**.",
+          "trap": "A hash map of counts takes O(n) space, and sorting takes `O(n log n)` time. XORing all values cancels every pair (`x ^ x = 0`), leaving the unique ID.",
+          "explanation": "Initialize `ans = 0` and compute `ans ^= id` for every element in one pass."
+        },
+        {
+          "id": "edit-distance-prompts",
+          "prompt": "Given two token sequences of lengths `m, n ≤ 500`, find the minimum number of insertions, deletions, or replacements needed to transform sequence A into sequence B.",
+          "options": [
+            "Two pointers",
+            "Greedy",
+            "DP, grid or two sequences",
+            "Trie"
+          ],
+          "answer": 2,
+          "pattern": "dp-2d",
+          "signal": "**Two sequences** of length `≤ 500` and **minimum edits**—classic `O(mn)` table over prefixes `(i, j)`.",
+          "trap": "Two pointers cannot handle insertions and deletions because shifting alignment changes downstream matches; you need optimal substructure across `(i, j)`.",
+          "explanation": "`dp[i][j]` is the edit distance between `A[0..i)` and `B[0..j)`: match copies `dp[i-1][j-1]`, otherwise `1 + min(insert, delete, replace)`."
+        },
+        {
+          "id": "divisible-subarray-negatives",
+          "prompt": "Revisit with a twist: Given `n ≤ 10^5` latency deltas that **can be negative**, count the **contiguous** subarrays whose sum is divisible by `k` (`1 ≤ k ≤ 10^4`).",
+          "options": [
+            "Sliding window",
+            "Prefix sums",
+            "Two pointers",
+            "DP, one dimension"
+          ],
+          "answer": 1,
+          "pattern": "prefix-sum",
+          "signal": "Contiguous subarray sum condition (`divisible by k`) with **negative values allowed**.",
+          "trap": "Negative deltas break sliding-window monotonicity, and modulo in JS/C++ can be negative (`((sum % k) + k) % k`). Two prefixes with the same normalized remainder bound a subarray divisible by `k`.",
+          "explanation": "Count normalized remainders `r = ((prefix % k) + k) % k` in a map seeded with `{0: 1}` and add `seen[r]` before incrementing."
+        },
+        {
+          "id": "cheapest-weighted-route",
+          "prompt": "Revisit with a twist: A service mesh has `V ≤ 10^4` nodes and `E ≤ 5 × 10^4` directed links, each with a **positive cost** `w ≥ 1` ms. Find the **lowest-cost** path from node `0` to node `V - 1` (hop count does not matter).",
+          "options": [
+            "Graph / grid BFS and DFS",
+            "Union-find",
+            "Shortest path (Dijkstra)",
+            "Topological sort"
+          ],
+          "answer": 2,
+          "pattern": "shortest-path",
+          "signal": "**Positive weights** and **lowest-cost** path (cycles may exist).",
+          "trap": "Plain BFS minimizes edge count (hops), not total weight—a 4-hop path of weight 1 beats a 1-hop path of weight 100. Because weights are non-negative, Dijkstra applies.",
+          "explanation": "Run Dijkstra with a min-heap in `O((V + E) log V)` time."
+        }
+      ]
+    },
+    {
+      "id": "drill-design-blocks",
+      "title": "Pick the building block: six system bottlenecks",
+      "summary": "Six production symptoms matched to the building blocks you haven't drilled yet: idempotency keys, queues, event logs, profiling first, denormalization, and GPU batching.",
+      "estimatedMinutes": 5,
+      "difficulty": "intermediate",
+      "tags": [
+        "system-design",
+        "system-design-interviews",
+        "distributed-systems",
+        "llm-inference"
+      ],
+      "learningObjectives": [
+        "Match concrete workload symptoms to the building block that solves them without over-engineering",
+        "Know when measuring comes before adding infrastructure"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "system-design",
+      "instructions": "Read the symptom and constraints, then choose the first-principles building block that directly addresses it.",
+      "items": [
+        {
+          "id": "block-profiling-first",
+          "prompt": "After a marketing launch doubled traffic, API p99 jumped from 120 ms to 1.8 s. A teammate wants to add Kafka and Redis today. You have zero per-hop latency breakdown yet.",
+          "options": [
+            "Shard the database immediately",
+            "Measure before scaling",
+            "Add a CDN in front of POST endpoints",
+            "Enable autoscaling on the API tier"
+          ],
+          "answer": 1,
+          "pattern": "profiling-first",
+          "signal": "Zero per-hop latency breakdown yet—you don't know whether CPU, DB locks, or downstream calls are saturated.",
+          "trap": "Adding Redis or extra app servers without profiling can worsen DB connection contention or miss an unindexed query.",
+          "explanation": "Inspect RED/USE signals and trace spans across edge, app, pool wait, and DB before adding stateful components."
+        },
+        {
+          "id": "block-idempotency",
+          "prompt": "Mobile clients on flaky cellular networks retry `POST /orders` after client timeouts, creating duplicate orders whenever the original request actually succeeded on the server.",
+          "options": [
+            "Read replicas",
+            "Idempotency keys",
+            "CDN / edge caching",
+            "Sharding / partitioning"
+          ],
+          "answer": 1,
+          "pattern": "idempotency",
+          "signal": "Non-idempotent `POST` mutations retried after network timeouts.",
+          "trap": "Rate limiting drops legitimate retries, and read replicas do not affect duplicate writes.",
+          "explanation": "Require a client-generated `Idempotency-Key` with an atomic DB claim and stored response replay."
+        },
+        {
+          "id": "block-queue",
+          "prompt": "Users click 'Generate 200-page PDF report', which takes 25 seconds of CPU/rendering and ties up synchronous web threads until the load balancer times out at 30 seconds.",
+          "options": [
+            "Queue / async workers",
+            "Cache",
+            "Read replicas",
+            "Vector index"
+          ],
+          "answer": 0,
+          "pattern": "queue",
+          "signal": "Slow 25-second work that does not need an immediate synchronous HTTP answer.",
+          "trap": "Raising load balancer timeouts holds web worker threads hostage and makes pool exhaustion worse.",
+          "explanation": "Accept the request, enqueue a job, return `202 Accepted` with a job ID, and let async workers process and notify."
+        },
+        {
+          "id": "block-event-log",
+          "prompt": "A checkout service updates PostgreSQL and then publishes an event to Kafka. During crashes between the two calls, the database and downstream analytics warehouse silently diverge.",
+          "options": [
+            "CDN / edge caching",
+            "Event log / CDC",
+            "Rate limiting",
+            "Circuit breaker / timeouts"
+          ],
+          "answer": 1,
+          "pattern": "event-log",
+          "signal": "Dual-write inconsistency between database commit and downstream event publication.",
+          "trap": "Adding retries around the Kafka publish still fails if the process dies right after `COMMIT`.",
+          "explanation": "Write to an outbox table inside the same DB transaction and stream committed rows via CDC / an append-only event log."
+        },
+        {
+          "id": "block-denormalization",
+          "prompt": "A dashboard loads the top 50 team metrics by joining six 100M-row tables on every page view, crushing OLTP replicas. The metrics can be up to 5 minutes stale.",
+          "options": [
+            "Denormalization / precompute",
+            "Idempotency keys",
+            "Circuit breaker / timeouts",
+            "Sharding / partitioning"
+          ],
+          "answer": 0,
+          "pattern": "denormalization",
+          "signal": "Heavy multi-table analytical aggregation on every read, with an explicit 5-minute staleness budget.",
+          "trap": "Adding more OLTP read replicas just multiplies expensive 6-way joins.",
+          "explanation": "Precompute a materialized view or summary table refreshed every few minutes so dashboard reads become fast single-row or small-range lookups."
+        },
+        {
+          "id": "block-gpu-batching",
+          "prompt": "An internal LLM serving pod processes one prompt at a time; GPU compute utilization sits at 8% while decode is memory-bandwidth bound, and short requests stall behind 2,000-token generations.",
+          "options": [
+            "CDN / edge caching",
+            "Read replicas",
+            "GPU batching / KV cache",
+            "Search index"
+          ],
+          "answer": 2,
+          "pattern": "gpu-batching",
+          "signal": "Low GPU utilization during decode plus head-of-line stalling behind long generations.",
+          "trap": "Static batching still stalls short requests until the longest sequence in the batch finishes.",
+          "explanation": "Use continuous batching (iteration-level scheduling) with paged KV caching so weight reads amortize across many concurrent requests."
+        }
+      ]
+    },
+    {
+      "id": "scenario-debug-duplicate-charges",
+      "title": "Duplicate ledger rows appeared—even though Idempotency-Key is required",
+      "summary": "Four diagnostic steps on a production billing incident: narrow the blast radius, isolate a check-then-act race under gateway timeouts, contain retries safely, and enforce the invariant in the database.",
+      "estimatedMinutes": 7,
+      "difficulty": "intermediate",
+      "tags": [
+        "backend",
+        "databases",
+        "distributed-systems",
+        "system-design-interviews"
+      ],
+      "learningObjectives": [
+        "Slice affected transactions by timing, client version, and concurrency before touching production traffic",
+        "Distinguish check-then-act races from missing client keys, and fix the invariant atomically"
+      ],
+      "sources": [
+        {
+          "title": "PostgreSQL Documentation: Concurrency Control",
+          "url": "https://www.postgresql.org/docs/current/mvcc.html",
+          "publisher": "PostgreSQL Global Development Group",
+          "publishedAt": null
+        }
+      ],
+      "conceptIds": [
+        "rel-debugging-method",
+        "fde-integration-debugging",
+        "be-idempotency"
+      ],
+      "objectiveIds": [
+        "rel-debugging-hypothesis",
+        "fde-integration-isolate",
+        "be-idempotency-design"
+      ],
+      "type": "scenario",
+      "domain": "debugging",
+      "role": "You're the on-call engineer for the customer billing integration API",
+      "setup": "At 09:15, three enterprise customers report duplicate ledger charges from 09:02–09:05, when a downstream card processor slowed down. Your API already requires an `Idempotency-Key` header and has a handler that checks Postgres before charging.",
+      "steps": [
+        {
+          "id": "slice-affected-charges",
+          "situation": "09:16. Support sent 4 duplicate charge pairs. You have access to API logs, DB rows, and service metrics.",
+          "question": "What do you check first?",
+          "options": [
+            {
+              "label": "Disable retries in the API gateway immediately",
+              "verdict": "wrong",
+              "feedback": "Blocking retries stops legitimate recoveries for unaffected customers before you know whether the duplicates even came from gateway retries or client retries."
+            },
+            {
+              "label": "Inspect the 4 duplicate pairs: compare their `idempotency_key`, client IP, timestamps, and HTTP status codes around 09:02–09:05",
+              "verdict": "best",
+              "feedback": "Slicing the exact failing examples tells you immediately whether clients generated fresh keys, omitted keys, or reused the same key concurrently."
+            },
+            {
+              "label": "Switch the whole Postgres cluster to `SERIALIZABLE` isolation",
+              "verdict": "premature",
+              "feedback": "Changing global isolation mode mid-incident risks widespread serialization failures before you've confirmed a race condition."
+            },
+            {
+              "label": "Page the downstream card processor",
+              "verdict": "reasonable",
+              "feedback": "Useful context on why latency spiked at 09:02, but it won't explain why your own idempotency check let two rows into your ledger."
+            }
+          ],
+          "principle": "Inspect the concrete bad examples first: compare their keys, timestamps, and status codes before altering live traffic."
+        },
+        {
+          "id": "diagnose-the-race",
+          "situation": "Logs show each duplicate pair shares the **exact same** `Idempotency-Key`. Both requests arrived 4 ms apart after the customer's SDK timed out at 2.0 s and fired a retry while the processor call was still open (~2.4 s). Both handlers ran `SELECT * FROM ledger WHERE idem_key = $1` (0 rows), both called the processor, and both ran `INSERT INTO ledger`.",
+          "question": "What is the actual root cause?",
+          "options": [
+            {
+              "label": "A check-then-act race: `SELECT` then `INSERT` without a unique constraint or atomic claim lets concurrent retries slip through before either commits",
+              "verdict": "best",
+              "feedback": "Under Read Committed (and even Snapshot/Repeatable Read), two concurrent transactions running `SELECT` before either commits both see 0 rows, and without a `UNIQUE` index on `(tenant_id, idem_key)` both `INSERT`s succeed."
+            },
+            {
+              "label": "The customer's SDK generated a new UUID on retry",
+              "verdict": "wrong",
+              "feedback": "The logs explicitly show the two rows share the exact same `Idempotency-Key`."
+            },
+            {
+              "label": "PostgreSQL MVCC lost the committed row",
+              "verdict": "wrong",
+              "feedback": "Nothing was lost; neither transaction had committed yet when the second `SELECT` ran."
+            },
+            {
+              "label": "The processor's 2.4 s latency is the sole bug",
+              "verdict": "premature",
+              "feedback": "Downstream slowness triggered the retry, which is normal—an idempotent API must survive slow downstreams and concurrent retries without duplicating writes."
+            }
+          ],
+          "principle": "Read-then-write in separate statements is a race; only a database constraint or atomic `ON CONFLICT` serializes concurrent duplicates."
+        },
+        {
+          "id": "safe-containment",
+          "situation": "09:24. The processor latency has recovered, and you are preparing the fix. Before deploying, you want to know if any other customers had hidden duplicates or still have failing retries in flight.",
+          "question": "What is the safest immediate containment and verification step?",
+          "options": [
+            {
+              "label": "Run a read-only query over 09:00–09:25 grouping by `(tenant_id, idem_key)` with `COUNT(*) > 1` to bound the full blast radius, and add `UNIQUE` index creation carefully (`CONCURRENTLY` after deduplicating)",
+              "verdict": "best",
+              "feedback": "Measuring the exact count of duplicate keys gives support the true list (not just the 3 customers who wrote in), and planning `CREATE UNIQUE INDEX CONCURRENTLY` avoids locking the live ledger table."
+            },
+            {
+              "label": "Run `CREATE UNIQUE INDEX` synchronously during morning traffic before cleaning existing duplicates",
+              "verdict": "wrong",
+              "feedback": "A non-concurrent index build blocks writes on the ledger table and immediately fails because duplicate `(tenant_id, idem_key)` rows already exist in the table."
+            },
+            {
+              "label": "Delete all rows from the ledger between 09:02 and 09:05",
+              "verdict": "wrong",
+              "feedback": "Destructive and hits valid single charges as well as duplicates."
+            }
+          ],
+          "principle": "Quantify the exact blast radius with a read-only query first, and never run blocking DDL or fail-on-existing-duplicates migrations blindly on a hot table."
+        },
+        {
+          "id": "durable-fix",
+          "situation": "You are writing the permanent fix in the billing service and integration guide.",
+          "question": "Which combination prevents both concurrent races and external double-charges?",
+          "options": [
+            {
+              "label": "Cache seen keys in Redis for 5 minutes with `SETNX`, leaving the Postgres schema unchanged",
+              "verdict": "reasonable",
+              "feedback": "Stops most concurrent retries, but if Redis restarts or evicts a key before a late retry arrives, Postgres still allows duplicate rows."
+            },
+            {
+              "label": "Atomically claim `(tenant_id, idem_key, request_hash)` via `INSERT ... ON CONFLICT` with `IN_PROGRESS` status *before* calling the processor, enforce `UNIQUE (tenant_id, idem_key)` in Postgres, pass the key downstream to the processor, and advise clients to set timeouts > server SLA with jittered backoff",
+              "verdict": "best",
+              "feedback": "The DB enforces uniqueness atomically, `IN_PROGRESS` blocks concurrent retries with 409, passing the key downstream protects against process crashes mid-call, and wider client timeouts stop premature retry overlap."
+            },
+            {
+              "label": "Raise the customer SDK timeout to 60 seconds and remove retries",
+              "verdict": "wrong",
+              "feedback": "Dropping retries breaks resilience during transient network drops, and does not fix concurrent double-clicks."
+            }
+          ],
+          "principle": "Enforce idempotency atomically at the persistence boundary, propagate the key downstream, and align client timeouts above the server's normal tail."
+        }
+      ],
+      "debrief": {
+        "chain": [
+          "Inspect the concrete duplicate records: check whether keys matched or differed, and compare timestamps",
+          "Spot the check-then-act race (`SELECT` then `INSERT`) triggered when client timeout < downstream latency",
+          "Measure the full blast radius across all tenants with a read-only query before touching the schema",
+          "Fix atomically: unique DB constraint + `IN_PROGRESS` claim before calling external providers + wider client timeouts"
+        ],
+        "strongAnswer": "First I'd inspect the reported duplicate pairs—specifically their `Idempotency-Key`, timestamps, and status codes—rather than disabling retries globally. Finding identical keys arriving 4 ms apart right when the client's 2 s timeout fired points straight to a check-then-act race: `SELECT` then `INSERT` without a unique constraint allows both concurrent requests in. Next I'd query the exact count of duplicate `(tenant_id, idem_key)` pairs during the outage window to bound the blast radius and resolve them before creating a `UNIQUE INDEX CONCURRENTLY`. Permanently, I'd claim `(tenant_id, idem_key, request_hash)` atomically as `IN_PROGRESS` in Postgres before calling the processor, return 409 on concurrent in-flight retries, propagate the key downstream, and tune client timeouts past our server SLA with jittered backoff.",
+        "pitfalls": [
+          "Assuming an `Idempotency-Key` header check is safe without a unique DB constraint",
+          "Running `CREATE UNIQUE INDEX` without cleaning duplicates or using `CONCURRENTLY`",
+          "Fixing the race only in Redis without enforcing uniqueness in the ledger database"
+        ]
+      }
+    },
+    {
+      "id": "cards-recall",
+      "title": "Recall: idempotency, two pointers, pairwise evals, and earlier editions",
+      "summary": "Eight quick recall cards covering today's mechanisms plus two earlier-edition concepts to keep fresh.",
+      "estimatedMinutes": 4,
+      "tags": [
+        "pattern-recognition",
+        "coding-interviews",
+        "system-design-interviews",
+        "memory"
+      ],
+      "learningObjectives": [
+        "Recall why check-then-act fails, how two pointers bound trapped backlog, and how to debias pairwise LLM judges"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "be-idempotency",
+        "dsa-two-pointers",
+        "ai-evals",
+        "aiinf-kv-cache"
+      ],
+      "type": "cards",
+      "cards": [
+        {
+          "id": "card-idem-states",
+          "kind": "concept",
+          "front": "What are the 3 non-initial outcomes an idempotency store must handle when a key already exists?",
+          "back": "`in_progress` (return 409/425 so concurrent retries back off), `completed` with matching payload hash (replay saved response), and `completed` with different payload hash (reject with 422)."
+        },
+        {
+          "id": "card-two-pointers-invariant",
+          "kind": "pattern",
+          "front": "In Trapped Backlog (`heights[left] <= heights[right]`), why is it safe to settle `heights[left]` without knowing the middle?",
+          "back": "Because `leftMax` is already bounded by a wall at least as tall on the right (`heights[right] >= leftMax` for any trapped bucket), so `leftMax` alone is the limiting height."
+        },
+        {
+          "id": "card-pairwise-bias",
+          "kind": "concept",
+          "front": "How do you cancel position bias in pairwise LLM-as-a-judge evaluation without ground truth?",
+          "back": "Run both `(candidate, baseline)` and `(baseline, candidate)`; count a win only when both orders agree, treating disagreements as ties or routing them to human review."
+        },
+        {
+          "id": "card-salt-metastable",
+          "kind": "concept",
+          "front": "Why can prefix-cached LLM serving collapse into a metastable state under overload?",
+          "back": "Active requests and cached prefixes share GPU HBM; overload evicts prefix blocks, forcing cache misses to rerun full prefills, which slows requests and worsens HBM pressure."
+        },
+        {
+          "id": "card-pipeline-merge",
+          "kind": "tradeoff",
+          "front": "Batch partition replace vs keyed `MERGE` in a data warehouse: when do you pick each?",
+          "back": "Use atomic partition replacement when recomputing a full time slice deterministically; use keyed `MERGE` when streaming CDC updates arrive across many historical partitions."
+        },
+        {
+          "id": "card-xor-space",
+          "kind": "pattern",
+          "front": "Every ID appears twice except one. O(n) time and O(1) space—which pattern?",
+          "back": "Bit manipulation (XOR): `x ^ x = 0` and `x ^ 0 = x`, so XORing every element cancels all pairs in O(1) space."
+        },
+        {
+          "id": "card-ed6-columnar",
+          "kind": "concept",
+          "front": "Edition 6: how do Parquet/ORC zone maps skip reading column chunks during a `WHERE amount > 500` scan?",
+          "back": "Each row group stores per-column `min` and `max` statistics in metadata; if `max <= 500`, the engine skips the entire chunk without reading or decompressing it."
+        },
+        {
+          "id": "card-ed4-outbox",
+          "kind": "definition",
+          "front": "Edition 4: how does the transactional outbox pattern prevent dual-write inconsistency?",
+          "back": "The service writes the domain row and an outbox event row in the same local DB transaction, and a relay/CDC process publishes committed outbox rows to the broker."
+        }
+      ]
+    },
+    {
+      "id": "game-complexity",
+      "title": "Complexity Race",
+      "summary": "Compare growth rates and spot when O(n) two pointers beat O(n log n) sorting or O(n²) scans.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "algorithms",
+        "coding-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "complexity-race",
+      "rounds": 8
+    },
+    {
+      "id": "game-memory",
+      "title": "Memory Grid",
+      "summary": "Visual working-memory reps—hold state across distractions the way you track pointer invariants under pressure.",
+      "estimatedMinutes": 3,
+      "difficulty": "intermediate",
+      "tags": [
+        "memory",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "memory-grid",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Next edition",
+      "topic": "Processes, threads, and event loops: why blocking I/O shapes server concurrency models",
+      "track": "operating-systems"
+    },
+    {
+      "when": "Later this week",
+      "topic": "End-to-end RAG architecture: separating retrieval failures from generation failures",
+      "track": "rag"
+    },
+    {
+      "when": "Later this week",
+      "topic": "GPU memory hierarchy, and tensor vs pipeline parallelism",
+      "track": "gpu-computing"
+    }
+  ],
+  "buildsOn": [
+    "sd-interview-framework",
+    "dsa-sliding-window",
+    "aiinf-kv-cache"
+  ]
+}
