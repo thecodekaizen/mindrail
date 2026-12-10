@@ -2,6 +2,201 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-10",
+      "editionNumber": 10,
+      "headline": "Don't block the loop, ground the retrieval",
+      "theme": "Unblocking execution and grounding retrieval: concurrency models, high-dimensional indexing, and measurable Applied AI",
+      "tracks": [
+        "operating-systems",
+        "ai-engineering",
+        "vector-search",
+        "data-pipelines",
+        "llm-inference",
+        "dsa",
+        "mental-fitness"
+      ],
+      "path": "/content/editions/2026/12/10/edition.json",
+      "sections": [
+        {
+          "id": "processes-threads-event-loops",
+          "type": "concept",
+          "title": "Processes, threads, and event loops: why blocking I/O shapes concurrency",
+          "tags": [
+            "operating-systems",
+            "backend",
+            "cs-fundamentals",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "find-starting-shard",
+          "type": "dsa",
+          "title": "Circular token-budget routing across shards",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "distributed-systems"
+          ]
+        },
+        {
+          "id": "sharded-vector-ingestion",
+          "type": "system-design",
+          "title": "Design a tenant-sharded embedding and vector-index ingestion pipeline",
+          "tags": [
+            "vector-search",
+            "data-pipelines",
+            "system-design",
+            "system-design-interviews",
+            "ai-platform"
+          ]
+        },
+        {
+          "id": "btrees-to-hnsw-filtered-search",
+          "type": "brief",
+          "title": "From B-trees to HNSW: why exact indexes fail vectors—and how filters break recall",
+          "tags": [
+            "vector-search",
+            "databases",
+            "ai-engineering",
+            "data-engineering",
+            "sql"
+          ]
+        },
+        {
+          "id": "structured-output-tool-contracts",
+          "type": "brief",
+          "title": "Structured output and tool contracts: turning model text into safe actions",
+          "tags": [
+            "ai-agents",
+            "llm-systems",
+            "api-design",
+            "ai-safety-guardrails"
+          ]
+        },
+        {
+          "id": "tract-cxl-disaggregated-kv",
+          "type": "brief",
+          "title": "Rack-scale KV caches over CXL: removing the network tax in disaggregated serving",
+          "tags": [
+            "llm-inference",
+            "inference-optimization",
+            "model-serving",
+            "distributed-systems",
+            "gpu-computing"
+          ]
+        },
+        {
+          "id": "radar-k8s-lazy-pull-cache",
+          "type": "tech-radar",
+          "title": "When a lazy-pulling container cache fills on Kubernetes model serving",
+          "tags": [
+            "kubernetes",
+            "model-serving",
+            "ai-platform",
+            "devops"
+          ]
+        },
+        {
+          "id": "radar-certunda-rounding",
+          "type": "tech-radar",
+          "title": "Certunda: certified rounding for bit-identical LLM inference",
+          "tags": [
+            "llm-inference",
+            "ai-evaluation",
+            "gpu-computing",
+            "inference-optimization"
+          ]
+        },
+        {
+          "id": "radar-fast-paxos-erasure",
+          "type": "tech-radar",
+          "title": "Fast-eAID: Fast Paxos meets erasure codes and elastic quorums",
+          "tags": [
+            "distributed-systems",
+            "databases",
+            "system-design"
+          ]
+        },
+        {
+          "id": "radar-cloudflare-security-audit",
+          "type": "tech-radar",
+          "title": "Cloudflare open-sources updated security-audit agent skill",
+          "tags": [
+            "security",
+            "ai-agents",
+            "devops",
+            "open-source"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: ten problems, constraints first",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition",
+            "algorithms"
+          ]
+        },
+        {
+          "id": "drill-design-blocks",
+          "type": "drill",
+          "title": "Pick the building block: the other six system bottlenecks",
+          "tags": [
+            "system-design",
+            "system-design-interviews",
+            "distributed-systems",
+            "vector-search"
+          ]
+        },
+        {
+          "id": "scenario-rag-missing-exceptions",
+          "type": "scenario",
+          "title": "RAG answers sound confident—but miss key policy exceptions",
+          "tags": [
+            "rag",
+            "ai-evaluation",
+            "vector-search",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: concurrency, HNSW filters, RAG triage, and earlier editions",
+          "tags": [
+            "pattern-recognition",
+            "coding-interviews",
+            "system-design-interviews",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "cs-fundamentals"
+          ],
+          "gameId": "binary-sprint"
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "mathematics",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-09",
       "editionNumber": 9,
       "headline": "Retry safely, judge reliably",
