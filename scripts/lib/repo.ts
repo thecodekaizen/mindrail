@@ -121,9 +121,11 @@ function interviewMixChecks(edition: Edition, where: string, report: Report) {
   else if (dsaDrill.type === 'drill') {
     const distinct = new Set(dsaDrill.items.map((it) => it.pattern)).size;
     // Interleaving is the point: a drill of one pattern trains execution, not recognition.
-    if (distinct < MIN_DISTINCT_DSA_PATTERNS) report.errors.push(`${where} ${dsaDrill.id}: only ${distinct} distinct patterns; mix at least ${MIN_DISTINCT_DSA_PATTERNS}`);
+    const min = edition.date >= REBUILD_FROM ? REBUILD_MIN_DISTINCT_DSA_PATTERNS : MIN_DISTINCT_DSA_PATTERNS;
+    if (distinct < min) report.errors.push(`${where} ${dsaDrill.id}: only ${distinct} distinct patterns; mix at least ${min}`);
   }
-  if (!edition.sections.some((s) => s.type === 'scenario')) report.errors.push(`${where}: needs a "scenario" section`);
+  // Rebuild mode makes the scenario optional: diagnosing incidents needs level-3 mental models.
+  if (edition.date < REBUILD_FROM && !edition.sections.some((s) => s.type === 'scenario')) report.errors.push(`${where}: needs a "scenario" section`);
   if (!edition.sections.some((s) => s.type === 'cards')) report.errors.push(`${where}: needs a "cards" section`);
 }
 
@@ -240,19 +242,95 @@ export function curriculumChecks(edition: Edition, where: string, cx: Curriculum
     if (!cx.concepts.has(c)) report.errors.push(`${where}: buildsOn has unknown concept "${c}"`);
     else if (!seen.has(c)) report.errors.push(`${where}: buildsOn "${c}" has not appeared in an earlier edition`);
   }
+  rebuildChecks(edition, where, cx, report);
 }
 
 /** The editor's view of the graph: what is covered, what is ready to teach next, what is going stale. */
+// ---------- rebuild mode ----------
+
+/**
+ * Editions from this date on are pitched for a reader rebuilding fundamentals: every taught concept
+ * stays at or below REBUILD_MAX_DIFFICULTY, the concept section teaches the day's words before
+ * anything uses them, and the edition fits one commute. Per-domain levels chosen on the device
+ * replace the global ceiling later.
+ */
+export const REBUILD_FROM = '2026-12-11';
+export const REBUILD_MAX_DIFFICULTY = 2;
+const REBUILD_MIN_DISTINCT_DSA_PATTERNS = 3;
+const REBUILD_MAX_DRILL_ITEMS = 6;
+const REBUILD_MIN_TERMS = 4;
+/** Patterns whose concept is in range but which are still too steep for the first levels. */
+const REBUILD_LATER_PATTERNS = new Set(['shortest-path', 'union-find', 'binary-search-on-answer']);
+const LEVELLED_TYPES = new Set(['concept', 'brief', 'dsa', 'system-design', 'scenario']);
+
+/** DSA patterns a rebuild-mode drill may use: those of in-range concepts, minus the steep ones. */
+export function rebuildPatterns(cx: CurriculumContext): string[] {
+  return [...cx.byPattern]
+    .filter(([p, ids]) => !REBUILD_LATER_PATTERNS.has(p) && ids.some((c) => cx.concepts.get(c)!.domain === 'dsa' && cx.concepts.get(c)!.difficulty <= REBUILD_MAX_DIFFICULTY))
+    .map(([p]) => p)
+    .sort();
+}
+
+export function rebuildChecks(edition: Edition, where: string, cx: CurriculumContext, report: Report) {
+  if (edition.date < REBUILD_FROM) return;
+  const weekday = new Date(`${edition.date}T12:00:00Z`).getUTCDay();
+  const ofType = (t: string) => edition.sections.filter((s) => s.type === t);
+
+  for (const s of edition.sections) {
+    if (!LEVELLED_TYPES.has(s.type)) continue;
+    for (const c of s.conceptIds ?? []) {
+      const d = cx.concepts.get(c)?.difficulty;
+      if (d && d > REBUILD_MAX_DIFFICULTY) report.errors.push(`${where} ${s.id}: concept "${c}" is difficulty ${d}; rebuild mode teaches difficulty ≤ ${REBUILD_MAX_DIFFICULTY} only`);
+    }
+  }
+
+  const allowed = new Set(rebuildPatterns(cx));
+  for (const s of ofType('drill')) {
+    if (s.type !== 'drill' || s.domain !== 'dsa-patterns') continue;
+    if (s.items.length > REBUILD_MAX_DRILL_ITEMS) report.errors.push(`${where} ${s.id}: ${s.items.length} items; rebuild mode drills at most ${REBUILD_MAX_DRILL_ITEMS}`);
+    for (const it of s.items) if (!allowed.has(it.pattern)) report.errors.push(`${where} ${s.id} ${it.id}: pattern "${it.pattern}" is above the rebuild level`);
+  }
+
+  // Words first: the concept section opens with the terms the day's problems use.
+  const concept = ofType('concept')[0];
+  const terms = concept?.type === 'concept' ? concept.blocks.slice(0, 2).find((b) => b.type === 'terms') : undefined;
+  if (!concept) report.errors.push(`${where}: rebuild mode needs a "concept" section`);
+  else if (!terms || terms.type !== 'terms' || terms.items.length < REBUILD_MIN_TERMS)
+    report.errors.push(`${where} ${concept.id}: open with a "terms" block of at least ${REBUILD_MIN_TERMS} plain-language definitions (first or second block)`);
+
+  if (ofType('brief').length > 1) report.errors.push(`${where}: ${ofType('brief').length} briefs; rebuild mode allows at most 1`);
+  if (ofType('game').length > 1) report.errors.push(`${where}: ${ofType('game').length} games; rebuild mode allows at most 1`);
+  if (ofType('tech-radar').length && weekday !== 0) report.errors.push(`${where}: tech radar is weekly in rebuild mode (Sundays only)`);
+
+  const total = edition.sections.reduce((a, s) => a + s.estimatedMinutes, 0);
+  const cap = weekday === 0 || weekday === 6 ? 100 : 45;
+  if (total > cap) report.warnings.push(`${where}: ${total} minutes; rebuild mode aims for at most ${cap} on this day`);
+  const dsa = ofType('dsa')[0];
+  if (weekday === 6 && (!dsa || dsa.estimatedMinutes < 30)) report.warnings.push(`${where}: Saturday is the no-AI coding session; the "dsa" section should be 30–60 minutes`);
+  const design = ofType('system-design')[0];
+  if (weekday === 0 && (!design || design.estimatedMinutes < 30)) report.warnings.push(`${where}: Sunday is the blank-page design session; the "system-design" section should be 30–60 minutes`);
+}
+
 export function curriculumBrief(cx: CurriculumContext, history: Edition[], date: string): string {
   const last = new Map<string, string>();
   for (const e of history) if (e.date < date) for (const c of conceptsCovered(e, cx)) if ((last.get(c) ?? '') < e.date) last.set(c, e.date);
   const path = cx.curriculum.paths[0]!;
-  const ready = path.conceptIds.filter((c) => !last.has(c) && cx.concepts.get(c)!.prerequisites.every((p) => last.has(p))).slice(0, 6);
+  const rebuild = date >= REBUILD_FROM;
+  // Rebuild mode restarts the path: what was taught before it doesn't count as learned.
+  const taught = rebuild ? new Set([...last].filter(([, d]) => d >= REBUILD_FROM).map(([c]) => c)) : new Set(last.keys());
+  const inRange = (c: string) => !rebuild || cx.concepts.get(c)!.difficulty <= REBUILD_MAX_DIFFICULTY;
+  const ready = path.conceptIds.filter((c) => inRange(c) && !taught.has(c) && cx.concepts.get(c)!.prerequisites.every((p) => taught.has(p))).slice(0, 6);
   const stale = [...last].filter(([, d]) => d < date).sort((a, b) => a[1].localeCompare(b[1])).slice(0, 5);
   return [
     `## Curriculum (${last.size} of ${cx.concepts.size} concepts covered; graph: content/curriculum/concepts.json)`,
-    `- Ready to teach next on "${path.title}" (prerequisites covered): ${ready.map((c) => `\`${c}\``).join(', ') || 'none'}.`,
+    `- Ready to teach next on "${path.title}" (prerequisites covered${rebuild ? ` since rebuild mode began on ${REBUILD_FROM}` : ''}): ${ready.map((c) => `\`${c}\``).join(', ') || 'none'}.`,
     `- Covered longest ago, good \`buildsOn\` and revisit candidates: ${stale.map(([c, d]) => `\`${c}\` (${d})`).join(', ') || 'none'}.`,
+    ...(rebuild
+      ? [
+          `- **Rebuild mode** (see "Rebuild mode" in the editor prompt). Teach only concepts of difficulty ≤ ${REBUILD_MAX_DIFFICULTY}: ${cx.curriculum.concepts.filter((k) => k.difficulty <= REBUILD_MAX_DIFFICULTY).map((k) => `\`${k.id}\``).join(', ')}.`,
+          `- Rebuild-mode drill patterns (use only these): ${rebuildPatterns(cx).map((p) => `\`${p}\``).join(', ')}.`,
+        ]
+      : []),
   ].join('\n');
 }
 

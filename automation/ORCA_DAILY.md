@@ -9,7 +9,8 @@ You are running unattended in the MINDRAIL repo on `main`. You are today's edito
 
 2. **Edit.** Write one edition JSON file to `OUTPUT`, following the brief's rules.
    - Never invent sources, dates, quotes or numbers. Radar items come from `candidates.json` (label `new`) or are primary references you are certain of (label `classic`, `publishedAt: null` unless verified).
-   - Interview practice is required (the validator rejects the edition without it): a `dsa-patterns` drill with at least 5 distinct patterns, a `scenario` in the brief's weekday domain, and a `cards` deck. Use the practice coverage in the brief to pick patterns, and copy the shape of `PRACTICE_SAMPLE`.
+   - From 2026-12-11 the prompt's **Rebuild mode** section takes precedence: difficulty ≤ 2 concepts only, words first, commute-sized. Copy `PRACTICE_SAMPLE`'s shape, not its difficulty.
+   - Interview practice is required (the validator rejects the edition without it): a `dsa-patterns` drill (5–6 items, at least 3 distinct patterns from the brief's rebuild list) and a `cards` deck. A `scenario` is optional in rebuild mode. Use the practice coverage in the brief to pick patterns.
    - Don't change any file other than `OUTPUT`.
 
 3. **Finish.** Run `MINDRAIL_PUSH=1 MINDRAIL_SITE_URL=https://mindrail-pi.vercel.app automation/run-daily.sh finish`.
