@@ -5,7 +5,7 @@
  *   npm run validate -- path.json    # one candidate file, checked against the published editions
  */
 import { relative } from 'node:path';
-import { CONTENT, ROOT, checkManifests, fileForDate, curriculumChecks, loadAllEditions, loadCurriculum, readJson, validateEditionValue, type Report } from './lib/repo';
+import { CONTENT, ROOT, checkManifests, fileForDate, curriculumChecks, loadAllEditions, rebuildChecks, loadCurriculum, readJson, validateEditionValue, type Report } from './lib/repo';
 
 const report: Report = { errors: [], warnings: [] };
 const files = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -17,13 +17,21 @@ if (files.length) {
   for (const f of files) {
     const where = relative(ROOT, f);
     const ed = validateEditionValue(readJson(f), where, report);
-    if (ed && cx) curriculumChecks(ed, where, cx, history.filter((h) => h.date !== ed.date), report);
+    if (ed && cx) {
+      curriculumChecks(ed, where, cx, history.filter((h) => h.date !== ed.date), report);
+      rebuildChecks(ed, where, cx, report);
+    }
   }
 } else {
   const editions = loadAllEditions(CONTENT, report);
   if (editions.length === 0) report.errors.push('no valid editions found in content/editions');
   checkManifests(CONTENT, editions, report);
-  if (cx) for (const ed of editions) curriculumChecks(ed, relative(ROOT, fileForDate(ed.date)), cx, editions, report);
+  if (cx)
+    for (const ed of editions) {
+      const where = relative(ROOT, fileForDate(ed.date));
+      curriculumChecks(ed, where, cx, editions, report);
+      rebuildChecks(ed, where, cx, report);
+    }
   console.log(`checked ${editions.length} edition(s) and ${cx?.curriculum.concepts.length ?? 0} concept(s)`);
 }
 

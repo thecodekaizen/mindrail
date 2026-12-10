@@ -242,7 +242,6 @@ export function curriculumChecks(edition: Edition, where: string, cx: Curriculum
     if (!cx.concepts.has(c)) report.errors.push(`${where}: buildsOn has unknown concept "${c}"`);
     else if (!seen.has(c)) report.errors.push(`${where}: buildsOn "${c}" has not appeared in an earlier edition`);
   }
-  rebuildChecks(edition, where, cx, report);
 }
 
 /** The editor's view of the graph: what is covered, what is ready to teach next, what is going stale. */
@@ -254,7 +253,7 @@ export function curriculumChecks(edition: Edition, where: string, cx: Curriculum
  * anything uses them, and the edition fits one commute. Per-domain levels chosen on the device
  * replace the global ceiling later.
  */
-export const REBUILD_FROM = '2026-12-11';
+export const REBUILD_FROM = '2026-12-10';
 export const REBUILD_MAX_DIFFICULTY = 2;
 const REBUILD_MIN_DISTINCT_DSA_PATTERNS = 3;
 const REBUILD_MAX_DRILL_ITEMS = 6;

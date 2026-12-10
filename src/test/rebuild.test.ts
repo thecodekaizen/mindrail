@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EditionSchema, type Edition } from '../lib/schema';
-import { CONTENT, REBUILD_FROM, curriculumBrief, curriculumChecks, loadCurriculum, validateEditionValue, type Report } from '../../scripts/lib/repo';
+import { CONTENT, REBUILD_FROM, curriculumBrief, curriculumChecks, loadCurriculum, rebuildChecks, validateEditionValue, type Report } from '../../scripts/lib/repo';
 import { sampleEditionRaw } from './fixtures';
 
 type Raw = ReturnType<typeof sampleEditionRaw>;
@@ -46,7 +46,7 @@ const before = (() => {
 function check(raw: Raw): Report {
   const r = fresh();
   const ed = validateEditionValue(raw, 'candidate', r);
-  if (ed) curriculumChecks(ed, 'candidate', cx, [before], r);
+  if (ed) (curriculumChecks(ed, 'candidate', cx, [before], r), rebuildChecks(ed, 'candidate', cx, r));
   return r;
 }
 
@@ -90,7 +90,7 @@ describe('rebuild mode', () => {
 
   it('does not apply before the cut-over date', () => {
     const r = fresh();
-    curriculumChecks(before, 'old', cx, [], r);
+    rebuildChecks(before, 'old', cx, r);
     expect(r.errors).toEqual([]);
   });
 
