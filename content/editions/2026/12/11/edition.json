@@ -1,0 +1,807 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 11,
+  "date": "2026-12-11",
+  "publishedAt": "2026-12-11T10:06:00+05:30",
+  "headline": "Half the list at a time: sorted order and B-tree indexes",
+  "dek": "Day two of the rebuild. Yesterday we used a hash set for exact checks; today sorted order cuts a search in half each step, from binary search in code to a B-tree index in a database.",
+  "theme": "Rebuild, level 1–2: O(log n) search via sorted order, binary search, and B-tree database indexes",
+  "editorNote": "Building on Big-O, hash sets, and the single-table API from edition 10, today's one idea is sorted lookup: cutting the search space each step turns an O(n) scan into O(log n) in both binary search and a B-tree database index, which the DSA problem, design lab, drill, and cards all practise. Tomorrow is Saturday's no-AI coding session.",
+  "tracks": [
+    "dsa",
+    "algorithms",
+    "databases",
+    "system-design",
+    "api-design"
+  ],
+  "sections": [
+    {
+      "id": "sorted-lookup-and-btree-indexes",
+      "title": "Sorted order: from binary search to a B-tree index",
+      "summary": "When data is kept in sorted order, you never need to read every item to find one. Binary search halves a list in O(log n) steps, and a database B-tree does the same across disk pages.",
+      "estimatedMinutes": 7,
+      "difficulty": "beginner",
+      "tags": [
+        "algorithms",
+        "databases",
+        "dsa",
+        "coding-interviews"
+      ],
+      "learningObjectives": [
+        "Explain why keeping items sorted lets you skip half the list on each check",
+        "Tell O(n) scans apart from O(log n) lookups as data grows",
+        "State why adding a database index speeds up reads while adding work to writes"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "db-indexes-btree",
+        "dsa-binary-search"
+      ],
+      "objectiveIds": [
+        "db-indexes-choose",
+        "db-indexes-cost",
+        "dsa-binary-search-monotonic"
+      ],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Sorted",
+              "definition": "Arranged in order from smallest to largest (like numbers 1, 4, 7 or names A to Z)."
+            },
+            {
+              "term": "Binary search",
+              "definition": "Finding an item in a sorted list by checking the middle and throwing away the half that cannot hold it."
+            },
+            {
+              "term": "O(log n)",
+              "definition": "Logarithmic growth: each step cuts the remaining work in half. Doubling `n` adds only one extra step."
+            },
+            {
+              "term": "Full table scan",
+              "definition": "Reading every row in a database table one by one to find a match — `O(n)` work."
+            },
+            {
+              "term": "Index (B-tree)",
+              "definition": "A sorted lookup structure kept alongside a table. A **B-tree** stores many keys per page so a database can jump to any row in 3 or 4 hops."
+            },
+            {
+              "term": "Write cost",
+              "definition": "The extra work done when inserting or updating a row because the database must update every index on that table too."
+            }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": "Suppose you are looking up *Meera* in a printed phone book. You do not start on page 1 and read every name. You open near the middle, see *K*, and immediately throw away the first half. Open the middle of what remains, see *P*, and throw away the right half. In a few flips you land on *Meera*.\n\nYesterday's **hash set** jumped straight to an exact match using a ticket number. **Sorted order** gives you a second superpower: you can halve your way to any item in `O(log n)` steps, and you can also find ranges like \"first item ≥ X\" or \"everyone between A and C\"."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "How an index avoids a full table scan: three short hops instead of reading a million rows.",
+            "actors": [
+              "API",
+              "B-tree Index",
+              "Table Pages"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Find email = 'ada@x.com'",
+                "note": "Query asks the index instead of scanning all rows."
+              },
+              {
+                "from": 1,
+                "to": 1,
+                "label": "Hop root -> branch -> leaf",
+                "note": "Each node holds hundreds of sorted keys, so 1M rows takes ~3 hops."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Jump to row location",
+                "note": "Leaf points straight to the disk page holding Ada's row."
+              },
+              {
+                "from": 2,
+                "to": 0,
+                "label": "Return 1 row",
+                "note": "Milliseconds instead of reading the whole table."
+              }
+            ]
+          }
+        },
+        {
+          "type": "comparison",
+          "caption": "Rough step counts: scanning every item vs halving a sorted list.",
+          "columns": [
+            "n (items)",
+            "O(n) scan",
+            "O(log n) binary search",
+            "B-tree hops (hundreds per node)"
+          ],
+          "rows": [
+            [
+              "100",
+              "100",
+              "~7",
+              "1–2"
+            ],
+            [
+              "10,000",
+              "10,000",
+              "~14",
+              "2–3"
+            ],
+            [
+              "1,000,000",
+              "1,000,000",
+              "~20",
+              "3–4"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "Why databases use B-trees — and why indexes aren't free",
+          "text": "Binary search halves by 2 at each step. A **B-tree** keeps hundreds of sorted keys inside each memory or disk page, so each hop narrows the search by hundreds instead of by 2. That keeps even a million-row lookup to 3 or 4 hops.\n\nThe trade-off is **write cost** and memory: if a table has four indexes, every new row must be written to the table *and* sorted into all four indexes."
+        },
+        {
+          "type": "quiz",
+          "id": "btree-q1",
+          "question": "A sorted list grows from 1,000 items to 2,000 items. Roughly how many extra steps does binary search take?",
+          "options": [
+            "Twice as many steps",
+            "About 1 extra step",
+            "1,000 extra steps"
+          ],
+          "answer": 1,
+          "explanation": "Each step of binary search cuts the list in half, so doubling the input size only adds one more halving step."
+        },
+        {
+          "type": "quiz",
+          "id": "btree-q2",
+          "question": "You add five extra indexes to a table that receives thousands of inserts per second. What gets slower?",
+          "options": [
+            "Point lookups by primary key",
+            "Inserts and updates on the indexed columns",
+            "Reading the table row count"
+          ],
+          "answer": 1,
+          "explanation": "Every insert or update has to keep each index sorted and up to date, which adds write cost."
+        },
+        {
+          "type": "callout",
+          "tone": "note",
+          "title": "Where this shows up in AI",
+          "text": "When an AI application searches a company's help docs before answering a question, scanning every document on every prompt is `O(n)` and far too slow. Search systems build sorted keyword indexes ahead of time — paying a small **write cost** when docs are added so lookups stay fast when users ask questions."
+        }
+      ]
+    },
+    {
+      "id": "first-occurrence-sorted",
+      "title": "First occurrence in a sorted list",
+      "summary": "Find the earliest index of a target number in a sorted list that may contain repeats, in O(log n) steps.",
+      "estimatedMinutes": 8,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "coding-interviews",
+        "data-structures"
+      ],
+      "learningObjectives": [
+        "Write a binary search loop without off-by-one bugs",
+        "Keep searching the left half after finding a match so you return the first occurrence"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "dsa-binary-search",
+        "dsa-complexity"
+      ],
+      "objectiveIds": [
+        "dsa-binary-search-implement",
+        "dsa-complexity-analyse"
+      ],
+      "type": "dsa",
+      "problem": {
+        "statement": "You get a **sorted** list of whole numbers `nums` (from smallest to largest, where numbers may repeat) and a `target` number.\n\nReturn the **first** (smallest) index where `target` appears in `nums`. If `target` is not in the list, return `-1`.\n\nChecking every item from left to right works in `O(n)`. Use **binary search** to reach `O(log n)`.",
+        "constraints": [
+          "0 ≤ nums.length ≤ 1,000,000",
+          "nums is sorted from smallest to largest",
+          "Numbers can be negative and can repeat",
+          "Aim for O(log n) time and O(1) extra space"
+        ],
+        "examples": [
+          {
+            "input": "nums = [1, 3, 3, 3, 7, 9], target = 3",
+            "output": "1",
+            "explanation": "3 appears at indices 1, 2, and 3; the first one is index 1."
+          },
+          {
+            "input": "nums = [1, 4, 6, 8], target = 5",
+            "output": "-1",
+            "explanation": "5 is not in the list."
+          }
+        ],
+        "patterns": [
+          "Binary search"
+        ],
+        "hints": [
+          "Keep two boundaries: `left = 0` and `right = nums.length - 1`. While `left <= right`, check the middle index `mid = Math.floor((left + right) / 2)`.",
+          "If `nums[mid] < target`, then `target` cannot be at `mid` or anywhere to its left — move `left = mid + 1`.",
+          "If `nums[mid] > target`, then `target` cannot be at `mid` or anywhere to its right — move `right = mid - 1`.",
+          "The twist: when `nums[mid] === target`, don't return right away! Save `best = mid` and keep checking the left half (`right = mid - 1`) in case an earlier copy exists."
+        ],
+        "functionName": "firstOccurrence",
+        "params": [
+          "nums",
+          "target"
+        ],
+        "starterCode": "function firstOccurrence(nums, target) {\n  // return the first index of target in sorted nums, or -1\n  return -1;\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                1,
+                3,
+                3,
+                3,
+                7,
+                9
+              ],
+              3
+            ],
+            "expected": 1,
+            "label": "repeats in the middle"
+          },
+          {
+            "args": [
+              [
+                2,
+                2,
+                2,
+                2
+              ],
+              2
+            ],
+            "expected": 0,
+            "label": "all elements match"
+          },
+          {
+            "args": [
+              [
+                1,
+                4,
+                6,
+                8
+              ],
+              5
+            ],
+            "expected": -1,
+            "label": "target missing between items"
+          },
+          {
+            "args": [
+              [],
+              10
+            ],
+            "expected": -1,
+            "label": "empty list"
+          },
+          {
+            "args": [
+              [
+                7
+              ],
+              7
+            ],
+            "expected": 0,
+            "label": "single matching item"
+          },
+          {
+            "args": [
+              [
+                -10,
+                -4,
+                -4,
+                0,
+                5
+              ],
+              -4
+            ],
+            "expected": 1,
+            "label": "negative numbers with repeat"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                5,
+                9,
+                12
+              ],
+              12
+            ],
+            "expected": 4,
+            "label": "target at the very end"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Run a standard binary search with `left = 0`, `right = nums.length - 1`, and `best = -1`. Whenever `nums[mid] === target`, record `best = mid` as the earliest match found so far, then move `right = mid - 1` to check if an earlier copy sits to the left. Each step halves the search range, so it takes `O(log n)` time and `O(1)` space.",
+        "code": "function firstOccurrence(nums, target) {\n  let left = 0;\n  let right = nums.length - 1;\n  let best = -1;\n  while (left <= right) {\n    const mid = Math.floor((left + right) / 2);\n    if (nums[mid] === target) {\n      best = mid;\n      right = mid - 1;\n    } else if (nums[mid] < target) {\n      left = mid + 1;\n    } else {\n      right = mid - 1;\n    }\n  }\n  return best;\n}",
+        "time": "O(log n)",
+        "space": "O(1)",
+        "alternatives": [
+          {
+            "name": "Linear scan",
+            "time": "O(n)",
+            "space": "O(1)",
+            "note": "Walk from index 0 and return the first match. Simple, but for 1,000,000 items it can do 1,000,000 checks instead of ~20."
+          },
+          {
+            "name": "Find any match, then walk left",
+            "time": "O(n) worst case",
+            "space": "O(1)",
+            "note": "Works well when repeats are rare, but if every element is the target it degrades to scanning half the list."
+          }
+        ],
+        "mistakes": [
+          "Returning `mid` immediately when `nums[mid] === target` instead of continuing left.",
+          "Forgetting `Math.floor` in JavaScript, which produces decimal indices like `2.5`.",
+          "Using `while (left < right)` without adjusting the exit condition, which skips checking a 1-element range."
+        ]
+      }
+    },
+    {
+      "id": "user-signin-lookup",
+      "title": "Sign-in lookup: one API, one table, and an index on email",
+      "summary": "Yesterday's link shortener looked up rows by primary key. Today a user table needs lookups by `email` too — see why that column needs its own B-tree index.",
+      "estimatedMinutes": 10,
+      "difficulty": "beginner",
+      "tags": [
+        "databases",
+        "system-design",
+        "api-design",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Explain why querying a non-primary column triggers a full table scan without an index",
+        "Add a unique B-tree index on `email` and state its read win and write cost"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "db-indexes-btree",
+        "be-api-design"
+      ],
+      "objectiveIds": [
+        "db-indexes-choose",
+        "db-indexes-cost",
+        "be-api-design-design"
+      ],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Build a small sign-up and sign-in service. A user registers with an email and name, and signs in later by typing their email. Keep it to one browser, one API service, and one database table.",
+        "functional": [
+          "Register a new user with a unique email and return their user id",
+          "Look up a user by email during sign-in"
+        ],
+        "nonFunctional": [
+          "Sign-in lookup should stay fast (< 50 ms) even as the user table grows to hundreds of thousands of rows",
+          "Two accounts cannot share the same email"
+        ],
+        "capacity": {
+          "writesPerDay": 1000,
+          "readWriteRatio": 50,
+          "bytesPerRecord": 200,
+          "retentionYears": 1,
+          "peakFactor": 2,
+          "note": "Small numbers you can check in your head: 1,000 sign-ups a day and 50 logins per sign-up = 50,000 reads/day (under 1 read/sec on average). At 200 bytes/row, one year is 365,000 rows ≈ 73 MB — tiny for disk, but slow to scan row by row on every login."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core",
+            "description": "One browser, one API service, one `users` table with a primary key on `id` and a unique B-tree index on `email`."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "browser",
+            "label": "Browser",
+            "kind": "client",
+            "stage": "core",
+            "x": 8,
+            "y": 50,
+            "responsibility": "Submits the sign-up or sign-in form.",
+            "details": [
+              "Sends email over HTTPS.",
+              "Receives session or 401/409 error."
+            ]
+          },
+          {
+            "id": "api",
+            "label": "API service",
+            "kind": "service",
+            "stage": "core",
+            "x": 45,
+            "y": 50,
+            "responsibility": "Validates input and queries the `users` table.",
+            "details": [
+              "`POST /users` registers a user.",
+              "`POST /sessions` looks up the user by email."
+            ]
+          },
+          {
+            "id": "db",
+            "label": "Database",
+            "kind": "database",
+            "stage": "core",
+            "x": 82,
+            "y": 50,
+            "responsibility": "Stores rows in `users` and keeps a B-tree index on `email`.",
+            "details": [
+              "`id` is the primary key.",
+              "`email` has a unique B-tree index so sign-in takes ~3 hops instead of scanning 365,000 rows."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "browser",
+            "to": "api",
+            "label": "HTTPS"
+          },
+          {
+            "from": "api",
+            "to": "db",
+            "label": "indexed lookup / insert"
+          }
+        ],
+        "flows": [
+          {
+            "id": "signin",
+            "label": "Sign in by email",
+            "steps": [
+              {
+                "from": "browser",
+                "to": "api",
+                "label": "POST /sessions with email"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Seek email in the B-tree index, then read the matching row"
+              },
+              {
+                "from": "api",
+                "to": "browser",
+                "label": "200 OK (or 401 if not found)"
+              }
+            ]
+          },
+          {
+            "id": "signup",
+            "label": "Register a new user",
+            "steps": [
+              {
+                "from": "browser",
+                "to": "api",
+                "label": "POST /users with email and name"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Insert row into `users` and insert email into the unique index"
+              },
+              {
+                "from": "api",
+                "to": "browser",
+                "label": "201 Created (or 409 Conflict if email exists)"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "missing-email-index",
+            "label": "Email index dropped by mistake",
+            "affected": [
+              "db",
+              "api"
+            ],
+            "impact": "Every sign-in falls back to a full table scan across all 365,000 rows, spiking database CPU.",
+            "mitigation": "Add the unique index on `email` concurrently so reads don't block while the B-tree is built."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/users",
+            "description": "Create a new account; returns 409 if the email already exists.",
+            "example": "{ \"email\": \"ada@example.com\", \"name\": \"Ada\" } → { \"id\": 42 }"
+          },
+          {
+            "method": "POST",
+            "path": "/sessions",
+            "description": "Look up the account by email and start a session.",
+            "example": "{ \"email\": \"ada@example.com\" } → 200 OK"
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "users",
+            "note": "Primary key on `id`, plus a unique B-tree index on `email` because sign-in filters by email.",
+            "fields": [
+              {
+                "name": "id",
+                "type": "bigint (primary key)"
+              },
+              {
+                "name": "email",
+                "type": "text (unique index)",
+                "note": "Indexed for O(log n) sign-in lookup and uniqueness"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              },
+              {
+                "name": "created_at",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "email-lookup",
+            "question": "Users sign in 50× more often than they sign up, always by `email`. How should the `users` table support that query?",
+            "options": [
+              {
+                "label": "Rely on the `id` primary key only",
+                "verdict": "weak",
+                "feedback": "Sign-in has the email, not the id, so the database would scan all rows on every login."
+              },
+              {
+                "label": "Add a unique B-tree index on `email`",
+                "verdict": "strong",
+                "feedback": "Turns 50,000 daily logins from full table scans into ~3-hop B-tree seeks, and enforces unique emails in one step."
+              },
+              {
+                "label": "Index every column (`id`, `email`, `name`, `created_at`) just in case",
+                "verdict": "workable",
+                "feedback": "Reads on `email` are fast, but unused indexes waste memory and add write cost to every insert and profile update."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "Reads are 50× writes. Without an index on `email`, CPU would saturate on table scans long before storage fills up; with the index, one database easily handles this load."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Add a unique B-tree index on `email`",
+            "pro": "Logins jump straight to the row in O(log n) hops and duplicate emails are rejected cleanly.",
+            "con": "Every new sign-up writes to both the table and the `email` index."
+          }
+        ],
+        "interviewPoints": [
+          "Match indexes to your actual `WHERE` clauses — yesterday's primary key isn't enough if login queries by `email`.",
+          "State the read-vs-write trade-off: indexes speed up reads and slow down writes slightly."
+        ]
+      }
+    },
+    {
+      "id": "drill-dsa-patterns",
+      "title": "Name the pattern: six plain-word picks",
+      "summary": "Six short problems in plain English. Pick the first idea to try before thinking about code.",
+      "estimatedMinutes": 5,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "coding-interviews",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [
+        "Spot the cue words that separate binary search, intervals, trees, heaps, pointers, and prefix sums"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "instructions": "Pick the pattern that matches the clues in each short problem. Watch out for words like \"sorted\", \"overlapping\", \"negatives\", and \"extra memory\".",
+      "items": [
+        {
+          "id": "merge-meetings",
+          "prompt": "You have a list of meeting `[start, end]` times. **Merge any meetings that overlap** into combined time blocks. `n ≤ 100,000`.",
+          "options": [
+            "Intervals (sort by start)",
+            "Binary search",
+            "Hash map / set"
+          ],
+          "answer": 0,
+          "pattern": "intervals",
+          "signal": "`[start, end]` pairs and \"overlap\": sorting by start time puts overlapping blocks next to each other.",
+          "trap": "A hash map checks exact matches, not overlapping ranges.",
+          "explanation": "Sort intervals by `start`, then walk once and merge whenever the next meeting starts before the current one ends. O(n log n)."
+        },
+        {
+          "id": "looping-chain",
+          "prompt": "You have a chain of nodes where each node points to the next. Check if the chain **loops back on itself** using only **constant O(1) extra memory**.",
+          "options": [
+            "Hash map / set",
+            "Fast and slow pointers",
+            "Tree DFS / BFS"
+          ],
+          "answer": 1,
+          "pattern": "linked-list-pointers",
+          "signal": "A linked chain that may loop back, plus an O(1) memory limit.",
+          "trap": "A set of visited nodes works too, but it uses O(n) memory, which breaks the constraint.",
+          "explanation": "Move one pointer 1 step at a time and another 2 steps at a time. If there is a loop, the fast pointer catches the slow one. O(n) time, O(1) space."
+        },
+        {
+          "id": "tree-depth",
+          "prompt": "You are given the top node of a branching tree where each node has at most two children. Find the **number of levels** from the top to the deepest leaf.",
+          "options": [
+            "Two pointers",
+            "Sliding window",
+            "Tree DFS / BFS"
+          ],
+          "answer": 2,
+          "pattern": "tree-traversal",
+          "signal": "Nodes with parent-child links and finding the deepest level means walking the tree.",
+          "trap": "Two pointers and sliding windows work on flat lists, not branching trees.",
+          "explanation": "Walk down each branch (DFS) and return `1 + max(leftDepth, rightDepth)`, or walk level by level (BFS). O(n)."
+        },
+        {
+          "id": "top-three-scores",
+          "prompt": "Player scores arrive one by one (100,000 total). At any moment, keep track of the **3 highest scores** seen so far.",
+          "options": [
+            "Heap / top-k",
+            "Binary search",
+            "Fast and slow pointers"
+          ],
+          "answer": 0,
+          "pattern": "heap-top-k",
+          "signal": "\"3 highest\" as items arrive one by one is a classic top-k problem.",
+          "trap": "Sorting all 100,000 scores every time a new score arrives would be too slow.",
+          "explanation": "Keep a min-heap of size 3. Whenever a new score beats the smallest of the 3, swap it in. O(n log k)."
+        },
+        {
+          "id": "first-position-sorted",
+          "prompt": "A list of numbers is **sorted** from smallest to largest, with repeats. Find the **first index** where 15 appears. `n ≤ 1,000,000`.",
+          "options": [
+            "Sliding window",
+            "Hash map / set",
+            "Binary search"
+          ],
+          "answer": 2,
+          "pattern": "binary-search",
+          "signal": "\"Sorted\" plus finding a position in `n ≤ 1,000,000` points straight to halving the list.",
+          "trap": "Building a hash map takes O(n) time and memory; the list is already sorted, so binary search takes O(log n) time and O(1) space.",
+          "explanation": "Check the middle, record a match as `best`, and keep searching left (`right = mid - 1`) for an earlier copy."
+        },
+        {
+          "id": "slice-sum-with-negatives",
+          "prompt": "Count how many slices of items **next to each other** add up to 10. Numbers in the list **can be negative**. `n ≤ 50,000`.",
+          "options": [
+            "Sliding window",
+            "Prefix sums",
+            "Two pointers"
+          ],
+          "answer": 1,
+          "pattern": "prefix-sum",
+          "signal": "Slices next to each other adding up to a target, when **negative numbers are allowed**.",
+          "trap": "Sliding window fails with negative numbers because shrinking the window might make the sum *bigger*, not smaller.",
+          "explanation": "Keep a running total and count how many earlier running totals equal `currentTotal - 10` in a hash map. O(n)."
+        }
+      ]
+    },
+    {
+      "id": "cards-recall",
+      "title": "Recall: sorted lookups and yesterday's basics",
+      "summary": "Six cards: three on today's sorted lookups and indexes, three reviewing edition 10.",
+      "estimatedMinutes": 4,
+      "tags": [
+        "algorithms",
+        "databases",
+        "coding-interviews",
+        "memory"
+      ],
+      "learningObjectives": [
+        "Recall O(log n), B-tree trade-offs, and yesterday's Big-O and hash-set cues"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "db-indexes-btree",
+        "dsa-binary-search",
+        "dsa-complexity"
+      ],
+      "type": "cards",
+      "cards": [
+        {
+          "id": "card-ologn",
+          "kind": "number",
+          "front": "Roughly how many steps does O(log n) binary search take on 1,000,000 sorted items?",
+          "back": "About 20 steps (since 2^20 is roughly 1,000,000). Doubling the list adds only 1 step."
+        },
+        {
+          "id": "card-first-occ",
+          "kind": "pattern",
+          "front": "In binary search for the first occurrence, what do you do when nums[mid] === target?",
+          "back": "Save mid as your best answer so far, then keep searching left (right = mid - 1) in case an earlier copy exists."
+        },
+        {
+          "id": "card-index-tradeoff",
+          "kind": "tradeoff",
+          "front": "Adding a B-tree index speeds up reads. What does it cost?",
+          "back": "Extra memory/disk space and slower writes, because every insert or update must keep the index sorted too."
+        },
+        {
+          "id": "card-review-set",
+          "kind": "concept",
+          "front": "Review (Day 1): Which collection answers \"have I seen this before?\" in O(1) average time?",
+          "back": "A hash set (`Set` in JavaScript). It trades O(n) memory to turn an O(n²) nested loop into one O(n) pass."
+        },
+        {
+          "id": "card-review-big-o",
+          "kind": "definition",
+          "front": "Review (Day 1): What does Big-O measure?",
+          "back": "How the number of steps grows as the input size n grows, keeping only the biggest term."
+        },
+        {
+          "id": "card-review-pk",
+          "kind": "concept",
+          "front": "Review (Day 1): Why was finding a short link by its primary key fast in yesterday's lab?",
+          "back": "The database keeps an index on the primary key, so it jumps straight to the row instead of scanning every row."
+        }
+      ]
+    },
+    {
+      "id": "game-binary",
+      "title": "Binary Sprint",
+      "summary": "Quick powers-of-two mental warm-up — the exact numbers behind O(log n) halving.",
+      "estimatedMinutes": 3,
+      "difficulty": "beginner",
+      "tags": [
+        "mathematics",
+        "cs-fundamentals"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "binary-sprint",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Tomorrow (Saturday)",
+      "topic": "No-AI coding session: practise hash sets and binary search from a blank file on your laptop",
+      "track": "dsa"
+    },
+    {
+      "when": "Sunday",
+      "topic": "Blank-page design session + weekly review + first weekly Tech Radar",
+      "track": "system-design"
+    },
+    {
+      "when": "Next week",
+      "topic": "Two pointers and sliding windows: moving through a list without nested loops",
+      "track": "dsa"
+    }
+  ],
+  "buildsOn": [
+    "dsa-complexity",
+    "dsa-hashing",
+    "be-api-design"
+  ]
+}

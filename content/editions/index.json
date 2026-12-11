@@ -2,6 +2,86 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-11",
+      "editionNumber": 11,
+      "headline": "Half the list at a time: sorted order and B-tree indexes",
+      "theme": "Rebuild, level 1–2: O(log n) search via sorted order, binary search, and B-tree database indexes",
+      "tracks": [
+        "dsa",
+        "algorithms",
+        "databases",
+        "system-design",
+        "api-design"
+      ],
+      "path": "/content/editions/2026/12/11/edition.json",
+      "sections": [
+        {
+          "id": "sorted-lookup-and-btree-indexes",
+          "type": "concept",
+          "title": "Sorted order: from binary search to a B-tree index",
+          "tags": [
+            "algorithms",
+            "databases",
+            "dsa",
+            "coding-interviews"
+          ]
+        },
+        {
+          "id": "first-occurrence-sorted",
+          "type": "dsa",
+          "title": "First occurrence in a sorted list",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-structures"
+          ]
+        },
+        {
+          "id": "user-signin-lookup",
+          "type": "system-design",
+          "title": "Sign-in lookup: one API, one table, and an index on email",
+          "tags": [
+            "databases",
+            "system-design",
+            "api-design",
+            "backend"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: six plain-word picks",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: sorted lookups and yesterday's basics",
+          "tags": [
+            "algorithms",
+            "databases",
+            "coding-interviews",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-binary",
+          "type": "game",
+          "title": "Binary Sprint",
+          "tags": [
+            "mathematics",
+            "cs-fundamentals"
+          ],
+          "gameId": "binary-sprint"
+        }
+      ]
+    },
+    {
       "date": "2026-12-10",
       "editionNumber": 10,
       "headline": "How work grows: Big-O from scratch",
