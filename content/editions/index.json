@@ -2,6 +2,86 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-12",
+      "editionNumber": 12,
+      "headline": "Write the edge cases first: Saturday no-AI coding",
+      "theme": "Rebuild, level 1–2: systematic hand-tracing, hash map lookups (Two Sum), and back-of-the-envelope estimation",
+      "tracks": [
+        "dsa",
+        "algorithms",
+        "backend",
+        "system-design",
+        "coding-interviews"
+      ],
+      "path": "/content/editions/2026/12/12/edition.json",
+      "sections": [
+        {
+          "id": "edge-cases-and-hand-tracing",
+          "type": "concept",
+          "title": "Write the edge cases first: tracing code without AI",
+          "tags": [
+            "coding-interviews",
+            "algorithms",
+            "dsa",
+            "critical-thinking"
+          ]
+        },
+        {
+          "id": "two-sum-indices",
+          "type": "dsa",
+          "title": "Two numbers that add up to a target (No-AI session)",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-structures"
+          ]
+        },
+        {
+          "id": "page-view-counter-estimation",
+          "type": "system-design",
+          "title": "Page-view counter: sizing QPS and storage in your head",
+          "tags": [
+            "system-design",
+            "api-design",
+            "backend",
+            "databases"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: six plain-word picks",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Recall: edge cases, mental math, and earlier basics",
+          "tags": [
+            "algorithms",
+            "system-design",
+            "coding-interviews",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-pattern",
+          "type": "game",
+          "title": "Pattern Lock",
+          "tags": [
+            "logic",
+            "pattern-recognition"
+          ],
+          "gameId": "pattern-lock"
+        }
+      ]
+    },
+    {
       "date": "2026-12-11",
       "editionNumber": 11,
       "headline": "Half the list at a time: sorted order and B-tree indexes",

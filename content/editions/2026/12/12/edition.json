@@ -1,0 +1,816 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 12,
+  "date": "2026-12-12",
+  "publishedAt": "2026-12-12T10:10:00+05:30",
+  "headline": "Write the edge cases first: Saturday no-AI coding",
+  "dek": "Day three of the rebuild. Today's no-AI laptop session puts hash maps and hand-tracing to work: write the tricky inputs before a single line of code, then size a small counter API in your head.",
+  "theme": "Rebuild, level 1–2: systematic hand-tracing, hash map lookups (Two Sum), and back-of-the-envelope estimation",
+  "editorNote": "Building on Big-O, hash lookups, and binary search from editions 10 and 11, today's one idea is checking edge cases and small numbers by hand before trusting any code. Today is Saturday's no-AI coding session: solve the Two Sum problem in a blank file on your laptop with no AI, write the edge cases first, and only then compare with the solution; the concept lesson, design lab, drill, and cards all practise tracing boundaries and mental math.",
+  "tracks": [
+    "dsa",
+    "algorithms",
+    "backend",
+    "system-design",
+    "coding-interviews"
+  ],
+  "sections": [
+    {
+      "id": "edge-cases-and-hand-tracing",
+      "title": "Write the edge cases first: tracing code without AI",
+      "summary": "Before writing a loop or trusting a generated function, test your idea on small, awkward inputs — empty lists, repeats, and boundaries — and trace each step on paper.",
+      "estimatedMinutes": 8,
+      "difficulty": "beginner",
+      "tags": [
+        "coding-interviews",
+        "algorithms",
+        "dsa",
+        "critical-thinking"
+      ],
+      "learningObjectives": [
+        "List the four edge-case shapes (empty, single item, duplicates, boundaries) before writing code",
+        "Trace a hash-map lookup and a loop index by hand to spot off-by-one and self-match bugs",
+        "Use a small counterexample to disprove a buggy assumption instead of guessing"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "rel-debugging-method",
+        "dsa-hashing"
+      ],
+      "objectiveIds": [
+        "rel-debugging-hypothesis",
+        "dsa-hashing-apply"
+      ],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Edge case",
+              "definition": "An unusual or boundary input — such as an empty list, one item, duplicate values, or negative numbers — where simple code often breaks."
+            },
+            {
+              "term": "Hand-trace",
+              "definition": "Stepping through code line by line with pen and paper, writing down each variable's value at every step."
+            },
+            {
+              "term": "Hash map",
+              "definition": "A key-value table (like `Map` in JavaScript) that stores pairs so you can look up any key in `O(1)` average time."
+            },
+            {
+              "term": "Hypothesis",
+              "definition": "A specific, testable guess about why code fails on an input (for example, \"the loop matches an item with itself\")."
+            },
+            {
+              "term": "Target",
+              "definition": "The goal value a function is looking for, such as the sum two numbers must equal."
+            },
+            {
+              "term": "Boundary",
+              "definition": "The first or last valid position in a list or range (like index `0` or `length - 1`), where off-by-one bugs hide."
+            },
+            {
+              "term": "Requests per second (QPS)",
+              "definition": "How many requests a service handles each second. Dividing daily requests by `86,400` (roughly `100,000`) gives average QPS."
+            }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": "When you lean on an AI assistant, it is easy to accept code that looks right on `[2, 7, 11, 15]` and move on. When you code on your own without AI, your best safety net is spending sixty seconds writing **edge cases** *before* you write the loop.\n\nTake a classic task: find two different positions in `[3, 2, 4]` that add up to `6`. Suppose you first load every number into a **hash map** (`3 -> 0`, `2 -> 1`, `4 -> 2`), then loop again looking up `6 - 3 = 3`. On paper, step `i = 0` finds `3` at index `0` and happily returns `[0, 0]` — pairing the first number with itself! Tracing that one awkward input by hand exposes the bug before you ever hit run."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "Systematic debugging on a small input: test a boundary case, trace the state, isolate the bad step.",
+            "actors": [
+              "Edge Case",
+              "Hand Trace",
+              "Fix"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Try [3, 2, 4], target = 6",
+                "note": "Includes a half-target value (3) to test self-matching."
+              },
+              {
+                "from": 1,
+                "to": 1,
+                "label": "Pre-fill map -> lookup(6 - 3)",
+                "note": "Map returns index 0 while i is also 0: bug reproduced."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Hypothesis: current item is in map too early",
+                "note": "Only earlier items should be candidates for pairing."
+              },
+              {
+                "from": 2,
+                "to": 0,
+                "label": "Check map first, then insert",
+                "note": "Re-trace [3, 2, 4] and [3, 3]: both now return the two distinct indices."
+              }
+            ]
+          }
+        },
+        {
+          "type": "code",
+          "language": "javascript",
+          "code": "// Buggy: map already contains nums[i], so [3, 2, 4] with target 6 returns [0, 0]\nconst map = new Map(nums.map((v, i) => [v, i]));\nfor (let i = 0; i < nums.length; i++) {\n  if (map.has(target - nums[i])) return [i, map.get(target - nums[i])];\n}\n\n// Safe: check only what came before index i, then add nums[i]\nconst seen = new Map();\nfor (let i = 0; i < nums.length; i++) {\n  const need = target - nums[i];\n  if (seen.has(need)) return [seen.get(need), i];\n  seen.set(nums[i], i);\n}",
+          "caption": "Changing the order — check before inserting — fixes both self-matching and duplicate values like [3, 3]."
+        },
+        {
+          "type": "comparison",
+          "caption": "Four edge-case shapes to jot down before writing any list function.",
+          "columns": [
+            "Edge-case shape",
+            "Small test input",
+            "What bug it catches"
+          ],
+          "rows": [
+            [
+              "Empty or 1 item",
+              "`[]` or `[5]`",
+              "Reading `nums[0]` on an empty list or failing to return `[]`"
+            ],
+            [
+              "Duplicate values",
+              "`[3, 3]`, target `6`",
+              "Overwriting or pairing an index with itself"
+            ],
+            [
+              "Negatives and zero",
+              "`[-4, 0, 4]`, target `0`",
+              "Wrongly skipping negatives or treating `0` as missing"
+            ],
+            [
+              "First/last boundary",
+              "Answer at index `0`",
+              "Falsy-zero bugs or off-by-one `<` vs `<=` exits"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "warning",
+          "title": "Watch out for index 0 in JavaScript",
+          "text": "If you store indices in a plain object `{}` and write `if (seen[need])`, JavaScript treats index `0` as `false`! Any pair that uses the very first item in the list silently fails. Using `new Map()` with `seen.has(need)` avoids that trap completely."
+        },
+        {
+          "type": "quiz",
+          "id": "trace-q1",
+          "question": "You trace `nums = [3, 2, 4]`, `target = 6` on the \"check first, then insert\" loop. What is inside `seen` right before checking `i = 2` (`nums[2] = 4`)?",
+          "options": [
+            "{ 3 => 0, 2 => 1, 4 => 2 }",
+            "{ 3 => 0, 2 => 1 }",
+            "{ 2 => 1 }"
+          ],
+          "answer": 1,
+          "explanation": "Index 0 inserted 3 and index 1 inserted 2. At index 2, we check `seen.has(6 - 4)` before inserting 4, find `2 => 1`, and return `[1, 2]`."
+        },
+        {
+          "type": "quiz",
+          "id": "trace-q2",
+          "question": "Why does `[3, 3]` with `target = 6` still work in the \"check first, then insert\" loop?",
+          "options": [
+            "Because `Map` stores a list of all indices for each key",
+            "Because the first `3` is skipped by the loop",
+            "Because at `i = 1`, `seen` still holds `3 => 0`, so it returns `[0, 1]` before overwriting"
+          ],
+          "answer": 2,
+          "explanation": "At `i = 0`, `seen` is empty so `3 => 0` is inserted. At `i = 1`, `need = 3` is already in `seen` at index `0`, so we return `[0, 1]` right away."
+        },
+        {
+          "type": "callout",
+          "tone": "note",
+          "title": "Where this shows up in AI",
+          "text": "When an AI coding tool writes a helper function, the happy path almost always looks clean and plausible, while empty lists, duplicate keys, or index-`0` boundaries fail quietly. Writing your four edge cases before reading or writing code turns guesswork into quick, concrete checks."
+        }
+      ]
+    },
+    {
+      "id": "two-sum-indices",
+      "title": "Two numbers that add up to a target (No-AI session)",
+      "summary": "Saturday no-AI laptop drill: write your edge cases first, then find the two indices in an unsorted list that add up to `target` in one pass with a hash map.",
+      "estimatedMinutes": 35,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "coding-interviews",
+        "data-structures"
+      ],
+      "learningObjectives": [
+        "Write edge-case tests (index 0, duplicates, negatives, missing pair) before implementing",
+        "Use a hash map (`Map`) to trade O(n) memory for O(n) lookup time",
+        "Avoid matching an element with itself or tripping on index 0 being falsy"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "dsa-hashing",
+        "dsa-complexity",
+        "rel-debugging-method"
+      ],
+      "objectiveIds": [
+        "dsa-hashing-apply",
+        "dsa-complexity-analyse"
+      ],
+      "type": "dsa",
+      "problem": {
+        "statement": "You get a list of whole numbers `nums` (not necessarily sorted) and a `target` whole number.\n\nReturn the two **different** indices `[i, j]` (with `i < j`) whose values add up to `target`. If no two numbers add up to `target`, return `[]`. (Tests have at most one valid pair.)\n\n**Saturday no-AI workflow:** Open a blank file on your laptop with no AI. First write at least four edge-case tests (`[3, 2, 4]`, `[3, 3]`, negatives, and an empty list). Then implement an `O(n)` solution and trace it by hand before comparing with the reference solution.",
+        "constraints": [
+          "0 ≤ nums.length ≤ 100,000",
+          "Numbers can be negative, zero, or repeated",
+          "You cannot use the same index twice (i !== j)",
+          "Aim for O(n) time and O(n) space"
+        ],
+        "examples": [
+          {
+            "input": "nums = [2, 7, 11, 15], target = 9",
+            "output": "[0, 1]",
+            "explanation": "nums[0] + nums[1] = 2 + 7 = 9."
+          },
+          {
+            "input": "nums = [3, 2, 4], target = 6",
+            "output": "[1, 2]",
+            "explanation": "nums[1] + nums[2] = 2 + 4 = 6. Index 0 cannot pair with itself."
+          },
+          {
+            "input": "nums = [3, 3], target = 6",
+            "output": "[0, 1]",
+            "explanation": "Two different positions both hold 3."
+          }
+        ],
+        "patterns": [
+          "Hash map / set"
+        ],
+        "hints": [
+          "Write your edge cases first: `[3, 2, 4]` with target `6`, `[3, 3]` with target `6`, `[-5, 1, 5]` with target `0`, and `[]`.",
+          "The brute-force idea checks every pair `(i, j)` with two nested loops in `O(n²)` time. Notice what the inner loop is doing: searching for `target - nums[i]`.",
+          "While walking left to right, at index `i` you know the exact partner you need: `need = target - nums[i]`. Store previously seen numbers and their indices in a `Map`.",
+          "Check `seen.has(need)` **before** calling `seen.set(nums[i], i)` so an item can never match itself, and so index `0` is never mistaken for `false`.",
+          "If `seen.has(need)` is true, return `[seen.get(need), i]`. Because `seen.get(need)` came earlier, `i` is always larger. If the loop ends with no match, return `[]`."
+        ],
+        "functionName": "twoSum",
+        "params": [
+          "nums",
+          "target"
+        ],
+        "starterCode": "function twoSum(nums, target) {\n  // return [i, j] with i < j where nums[i] + nums[j] === target, or []\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                2,
+                7,
+                11,
+                15
+              ],
+              9
+            ],
+            "expected": [
+              0,
+              1
+            ],
+            "label": "pair at start (includes index 0)"
+          },
+          {
+            "args": [
+              [
+                3,
+                2,
+                4
+              ],
+              6
+            ],
+            "expected": [
+              1,
+              2
+            ],
+            "label": "half-target trap (no self-match)"
+          },
+          {
+            "args": [
+              [
+                3,
+                3
+              ],
+              6
+            ],
+            "expected": [
+              0,
+              1
+            ],
+            "label": "duplicate values"
+          },
+          {
+            "args": [
+              [
+                -5,
+                1,
+                5
+              ],
+              0
+            ],
+            "expected": [
+              0,
+              2
+            ],
+            "label": "negative numbers summing to zero"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3
+              ],
+              10
+            ],
+            "expected": [],
+            "label": "no matching pair"
+          },
+          {
+            "args": [
+              [],
+              4
+            ],
+            "expected": [],
+            "label": "empty list"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Walk `nums` once with a `Map` called `seen` that maps each number we have passed to its index. At index `i`, compute `need = target - nums[i]`. Check `seen.has(need)` first: if found, `[seen.get(need), i]` is the valid pair with `seen.get(need) < i`. Otherwise store `seen.set(nums[i], i)` and keep going. Each lookup and insert is `O(1)` average time, giving `O(n)` time and `O(n)` extra space.",
+        "code": "function twoSum(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    const need = target - nums[i];\n    if (seen.has(need)) {\n      return [seen.get(need), i];\n    }\n    seen.set(nums[i], i);\n  }\n  return [];\n}",
+        "time": "O(n)",
+        "space": "O(n)",
+        "alternatives": [
+          {
+            "name": "Nested loops",
+            "time": "O(n²)",
+            "space": "O(1)",
+            "note": "Check every `(i, j)` with `j > i`. Uses no extra memory, but takes billions of steps when `n = 100,000`."
+          },
+          {
+            "name": "Sort index pairs + two pointers",
+            "time": "O(n log n)",
+            "space": "O(n)",
+            "note": "Keep `[value, originalIndex]` pairs, sort by value, then move two pointers inward from the ends. Slightly slower than a hash map here because the input starts unsorted."
+          }
+        ],
+        "mistakes": [
+          "Using `if (seen[need])` on a plain object: when the partner is at index `0`, `0` is falsy in JavaScript and the check skips a valid answer.",
+          "Putting all items in the map before looping, which matches `nums[0]` with itself on `[3, 2, 4], target = 6`.",
+          "Returning `[i, seen.get(need)]` in the wrong order, since the earlier index is `seen.get(need)`."
+        ]
+      }
+    },
+    {
+      "id": "page-view-counter-estimation",
+      "title": "Page-view counter: sizing QPS and storage in your head",
+      "summary": "Estimate requests per second and one year of rows for a simple page-view counter before drawing a bigger system — one API, one table, and numbers you can check on paper.",
+      "estimatedMinutes": 12,
+      "difficulty": "beginner",
+      "tags": [
+        "system-design",
+        "api-design",
+        "backend",
+        "databases"
+      ],
+      "learningObjectives": [
+        "Convert daily writes and reads into average and peak QPS using 86,400 seconds per day",
+        "Size one year of table storage in your head before reaching for sharding or extra caches"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "sd-estimation",
+        "be-api-design",
+        "db-indexes-btree"
+      ],
+      "objectiveIds": [
+        "sd-estimation-qps",
+        "be-api-design-design",
+        "db-indexes-choose"
+      ],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Design a small page-view counter for a documentation site. Every page load records a view, and a small badge reads today's view count for that page. Keep it to one browser, one API service, and one database table — and size the load in your head first.",
+        "functional": [
+          "Record a page view for a given `page_path` and `day`",
+          "Read the view counts for a `page_path` over recent days"
+        ],
+        "nonFunctional": [
+          "Both recording and reading a count should finish in under 50 ms",
+          "Keep 1 year of daily counts easily on one small database"
+        ],
+        "capacity": {
+          "writesPerDay": 86400,
+          "readWriteRatio": 1,
+          "bytesPerRecord": 100,
+          "retentionYears": 1,
+          "peakFactor": 5,
+          "note": "Mental math check: there are 86,400 seconds in a day, so 86,400 views/day = 1 write/sec on average (5 writes/sec at 5x peak). With 1 read per view, reads are also 1/sec average (5/sec peak). Storing one raw row per view at 100 bytes would be ~8.6 MB/day (~3.1 GB/year). Storing one daily counter row per page (say 500 pages) is only 500 x 365 = 182,500 rows/year (~18 MB total)!"
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core",
+            "description": "One browser, one API service, and one `daily_page_views` table keyed by `(page_path, day)`."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "browser",
+            "label": "Browser",
+            "kind": "client",
+            "stage": "core",
+            "x": 10,
+            "y": 50,
+            "responsibility": "Sends a view ping and displays the page's recent count.",
+            "details": [
+              "Fires `POST /views` when a doc page loads.",
+              "Reads `GET /views?page=...` for the count badge."
+            ]
+          },
+          {
+            "id": "api",
+            "label": "API service",
+            "kind": "service",
+            "stage": "core",
+            "x": 48,
+            "y": 50,
+            "responsibility": "Validates the page path and increments or reads the counter.",
+            "details": [
+              "Handles ~1 write/sec and ~1 read/sec average (5/sec peak).",
+              "Uses an atomic upsert so concurrent views don't overwrite each other."
+            ]
+          },
+          {
+            "id": "db",
+            "label": "Database",
+            "kind": "database",
+            "stage": "core",
+            "x": 86,
+            "y": 50,
+            "responsibility": "Stores one counter row per `(page_path, day)`.",
+            "details": [
+              "Primary key on `(page_path, day)` gives O(log n) lookup for both updates and date-range reads.",
+              "182,500 rows/year (~18 MB) fits comfortably in memory on a single small instance."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "browser",
+            "to": "api",
+            "label": "HTTPS (~2 QPS avg, ~10 QPS peak)"
+          },
+          {
+            "from": "api",
+            "to": "db",
+            "label": "Upsert / indexed read"
+          }
+        ],
+        "flows": [
+          {
+            "id": "record-view",
+            "label": "Record a page view",
+            "steps": [
+              {
+                "from": "browser",
+                "to": "api",
+                "label": "POST /views with page_path"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Upsert (page_path, today) setting view_count = view_count + 1"
+              },
+              {
+                "from": "api",
+                "to": "browser",
+                "label": "200 OK with updated count"
+              }
+            ]
+          },
+          {
+            "id": "read-counts",
+            "label": "Fetch recent daily counts",
+            "steps": [
+              {
+                "from": "browser",
+                "to": "api",
+                "label": "GET /views?page=/docs/intro&days=7"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Seek (page_path, day >= today - 7) in the B-tree primary key"
+              },
+              {
+                "from": "api",
+                "to": "browser",
+                "label": "200 OK with 7 daily numbers"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "hot-page-contention",
+            "label": "One viral page gets 500 views/sec",
+            "affected": [
+              "db",
+              "api"
+            ],
+            "impact": "Every view tries to lock and increment the exact same `(page_path, today)` row at once, queuing up writes.",
+            "mitigation": "Wait until numbers actually show lock contention; if it happens, buffer counts in memory on the API for 5 seconds and flush one `+N` batch update."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/views",
+            "description": "Increment today's view counter for `page_path`.",
+            "example": "{ \"pagePath\": \"/docs/intro\" } → { \"todayViews\": 143 }"
+          },
+          {
+            "method": "GET",
+            "path": "/views",
+            "description": "Return daily counts for a page over the last `days` days.",
+            "example": "GET /views?page=/docs/intro&days=7 → [{\"day\":\"2026-12-12\",\"views\":143}, ...]"
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "daily_page_views",
+            "note": "Composite primary key `(page_path, day)` keeps all days for one page next to each other in the B-tree.",
+            "fields": [
+              {
+                "name": "page_path",
+                "type": "text (primary key part 1)"
+              },
+              {
+                "name": "day",
+                "type": "date (primary key part 2)"
+              },
+              {
+                "name": "view_count",
+                "type": "bigint"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "row-granularity",
+            "question": "At 86,400 views/day across 500 pages, how should the database store view counts?",
+            "options": [
+              {
+                "label": "Store one daily counter row per `(page_path, day)` and increment it atomically",
+                "verdict": "strong",
+                "feedback": "500 pages × 365 days is only ~182,500 rows (~18 MB/year), and 5 peak writes/sec is effortless for one database."
+              },
+              {
+                "label": "Insert one raw event row per page view and run `COUNT(*)` on every read",
+                "verdict": "workable",
+                "feedback": "31.5 million rows/year (~3.1 GB) still fits on one disk, and keeps user-level timestamps if needed later, but `COUNT(*)` gets slower on popular pages unless you add summary tables."
+              },
+              {
+                "label": "Shard the database across 8 servers from day one",
+                "verdict": "weak",
+                "feedback": "Your mental math says 5 writes/sec and 18 MB/year. One small database handles thousands of times more before sharding makes sense."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "At 5 peak writes/sec and 18 MB/year, there is no throughput or storage bottleneck yet. The first real risk is row-lock contention if one viral page ever jumps by 100×."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "Store daily counter rows instead of every raw hit",
+            "pro": "Tiny storage (~18 MB/year vs ~3.1 GB/year) and instant `O(log n)` reads for a 7-day chart.",
+            "con": "You lose exact per-second timestamps and individual referrer details for each visit."
+          }
+        ],
+        "interviewPoints": [
+          "Divide daily requests by `86,400` (roughly `100,000`) to get QPS in seconds — never guess whether you need Kafka or sharding before checking the numbers.",
+          "Composite primary key `(page_path, day)` puts `page_path` first because queries always filter by one page over a date range."
+        ]
+      }
+    },
+    {
+      "id": "drill-dsa-patterns",
+      "title": "Name the pattern: six plain-word picks",
+      "summary": "Six short problems in plain English. Spot how one changed word — sorted vs unsorted, negatives, or O(1) memory — flips the pattern.",
+      "estimatedMinutes": 6,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "coding-interviews",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [
+        "Tell apart hashing on unsorted inputs from two pointers on sorted inputs",
+        "Spot when linked-list pointers, heaps, sliding windows, and grid search apply"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "instructions": "Pick the pattern that matches the clues in each problem. Pay close attention to whether the list is sorted, whether negatives are allowed, and any memory limits.",
+      "items": [
+        {
+          "id": "unsorted-pair-budget",
+          "prompt": "Given an **unsorted** list of item prices and a gift card `budget`, return the indices of two items that add up to `budget`. `n ≤ 100,000`.",
+          "options": [
+            "Two pointers",
+            "Hash map / set",
+            "Binary search"
+          ],
+          "answer": 1,
+          "pattern": "hashing",
+          "signal": "An **unsorted** list asking for two items that sum to a target, with `n ≤ 100,000`.",
+          "trap": "Two pointers from the ends requires sorted order; sorting first costs `O(n log n)` whereas a hash map finishes in `O(n)`.",
+          "explanation": "Walk once and store `price -> index` in a map, checking `budget - price` before inserting. `O(n)` time and `O(n)` space."
+        },
+        {
+          "id": "sorted-pair-constant-space",
+          "prompt": "Given a **sorted** list of numbers and a `target`, decide if two numbers add up to `target` using only **`O(1)` extra memory**. `n ≤ 100,000`.",
+          "options": [
+            "Two pointers",
+            "Hash map / set",
+            "Prefix sums"
+          ],
+          "answer": 0,
+          "pattern": "two-pointers",
+          "signal": "**Sorted** list, pair sum, and **`O(1)` extra memory**.",
+          "trap": "A hash map uses `O(n)` extra memory, which breaks the constant-space rule.",
+          "explanation": "Start `left = 0` and `right = n - 1`. If `nums[left] + nums[right]` is too big, move `right` left; if too small, move `left` right. `O(n)` time, `O(1)` space."
+        },
+        {
+          "id": "longest-nonneg-streak",
+          "prompt": "Given a list of **non-negative** daily error counts, find the length of the **longest contiguous streak** of days whose total errors are at most `K`. `n ≤ 100,000`.",
+          "options": [
+            "Binary search",
+            "Prefix sums",
+            "Sliding window"
+          ],
+          "answer": 2,
+          "pattern": "sliding-window",
+          "signal": "\"Longest contiguous streak\", \"at most K\", and **non-negative** numbers.",
+          "trap": "Prefix sums with a hash map handle exact `= K` sums with negatives; with non-negative numbers and \"at most K\", shrinking the left edge strictly lowers the sum.",
+          "explanation": "Expand `right` and add to `sum`; while `sum > K`, subtract `nums[left]` and move `left` right. Track the best `right - left + 1`. `O(n)` time, `O(1)` space."
+        },
+        {
+          "id": "merge-four-sorted-logs",
+          "prompt": "You have **4 separate log files, each already sorted** by timestamp (`100,000` entries total). Merge them into one sorted stream without sorting everything from scratch.",
+          "options": [
+            "Fast and slow pointers",
+            "Heap / top-k",
+            "Graph / grid BFS and DFS"
+          ],
+          "answer": 1,
+          "pattern": "heap-top-k",
+          "signal": "Merging `k` already-sorted streams by repeatedly picking the smallest next item.",
+          "trap": "Putting all 100,000 rows into one array and sorting takes `O(n log n)` instead of using the fact that each file is already sorted.",
+          "explanation": "Keep a min-heap of size 4 holding the current front entry of each file. Pop the smallest, push the next entry from that same file. `O(n log k)`."
+        },
+        {
+          "id": "linked-list-midpoint",
+          "prompt": "Find the **middle node** of a chain of linked nodes (where each node only points to the next) in **one pass** using **`O(1)` extra memory**.",
+          "options": [
+            "Fast and slow pointers",
+            "Tree DFS / BFS",
+            "Intervals"
+          ],
+          "answer": 0,
+          "pattern": "linked-list-pointers",
+          "signal": "A singly linked chain, one pass, and `O(1)` extra memory.",
+          "trap": "Copying node references into an array makes finding `arr[mid]` easy, but uses `O(n)` extra memory.",
+          "explanation": "Move `slow` by 1 step and `fast` by 2 steps. When `fast` reaches the end, `slow` sits right at the midpoint. `O(n)` time, `O(1)` space."
+        },
+        {
+          "id": "count-islands-grid",
+          "prompt": "You have a 2D grid of `1`s (land) and `0`s (water). Count how many **separate islands** of connected `1`s exist (`rows, cols ≤ 200`).",
+          "options": [
+            "Sliding window",
+            "Binary search",
+            "Graph / grid BFS and DFS"
+          ],
+          "answer": 2,
+          "pattern": "graph-bfs-dfs",
+          "signal": "A **2D grid** asking to count **connected** regions.",
+          "trap": "Sliding windows and binary search work on 1D ordered lists, not 2D connected regions.",
+          "explanation": "Loop over every cell; when you hit an unvisited `1`, increment `islands` and run BFS or DFS to mark its whole connected island visited. `O(rows × cols)`."
+        }
+      ]
+    },
+    {
+      "id": "cards-recall",
+      "title": "Recall: edge cases, mental math, and earlier basics",
+      "summary": "Six cards: three on today's tracing and QPS estimation, three reviewing editions 10 and 11.",
+      "estimatedMinutes": 4,
+      "tags": [
+        "algorithms",
+        "system-design",
+        "coding-interviews",
+        "memory"
+      ],
+      "learningObjectives": [
+        "Recall the four edge-case shapes, 86,400 seconds/day, and earlier rebuild fundamentals"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "rel-debugging-method",
+        "sd-estimation",
+        "dsa-hashing",
+        "dsa-binary-search"
+      ],
+      "type": "cards",
+      "cards": [
+        {
+          "id": "card-edge-cases",
+          "kind": "concept",
+          "front": "What four edge-case shapes should you jot down before writing a list function?",
+          "back": "Empty or 1-item input, duplicate values, negative numbers or zero, and first/last index boundaries."
+        },
+        {
+          "id": "card-falsy-zero",
+          "kind": "tradeoff",
+          "front": "Why can `if (seen[need])` on a plain object break Two Sum in JavaScript?",
+          "back": "If the matching value sits at index `0`, JavaScript treats `0` as false. Use `new Map()` with `seen.has(need)` instead."
+        },
+        {
+          "id": "card-seconds-per-day",
+          "kind": "number",
+          "front": "How many seconds are in one day, and what is 86,400 requests/day in average QPS?",
+          "back": "86,400 seconds (roughly 100,000). So 86,400 requests/day is exactly 1 request per second on average."
+        },
+        {
+          "id": "card-review-first-occ",
+          "kind": "pattern",
+          "front": "Review (Day 2): In binary search for the first occurrence, what do you do when `nums[mid] === target`?",
+          "back": "Save `best = mid`, then keep searching the left half (`right = mid - 1`) in case an earlier copy exists."
+        },
+        {
+          "id": "card-review-index-cost",
+          "kind": "tradeoff",
+          "front": "Review (Day 2): Adding a B-tree index speeds up reads. What does it cost?",
+          "back": "Extra memory/disk space and slower writes, because every insert or update must update the index too."
+        },
+        {
+          "id": "card-review-bigo",
+          "kind": "definition",
+          "front": "Review (Day 1): Why do we drop constants like `3n + 5` when writing Big-O?",
+          "back": "Big-O describes how steps grow as `n` gets huge; the largest term dominates the growth curve."
+        }
+      ]
+    },
+    {
+      "id": "game-pattern",
+      "title": "Pattern Lock",
+      "summary": "Quick sequence and logic warm-up — spot the rule and verify boundaries before coding.",
+      "estimatedMinutes": 4,
+      "difficulty": "beginner",
+      "tags": [
+        "logic",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "pattern-lock",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Tomorrow (Sunday)",
+      "topic": "Blank-page design session + weekly review + weekly Tech Radar",
+      "track": "system-design"
+    },
+    {
+      "when": "Next week",
+      "topic": "Two pointers and sliding windows: scanning sorted lists and contiguous ranges without nested loops",
+      "track": "dsa"
+    },
+    {
+      "when": "Next week",
+      "topic": "Processes, threads, and TCP connections: how requests actually reach your code",
+      "track": "backend"
+    }
+  ],
+  "buildsOn": [
+    "dsa-complexity",
+    "dsa-hashing",
+    "dsa-binary-search"
+  ]
+}
