@@ -2,6 +2,142 @@
   "schemaVersion": "1",
   "editions": [
     {
+      "date": "2026-12-13",
+      "editionNumber": 13,
+      "headline": "Sketch the system first: Sunday blank-page design & weekly review",
+      "theme": "Rebuild, level 1–2: stating trade-offs with numbers, two pointers on sorted streams, blank-page API + table design, and weekly review",
+      "tracks": [
+        "system-design",
+        "backend",
+        "databases",
+        "dsa",
+        "ai-engineering",
+        "coding-interviews"
+      ],
+      "path": "/content/editions/2026/12/13/edition.json",
+      "sections": [
+        {
+          "id": "tradeoffs-by-the-numbers",
+          "type": "concept",
+          "title": "Explaining trade-offs: options, constraints, and numbers",
+          "tags": [
+            "system-design",
+            "backend",
+            "system-design-interviews",
+            "critical-thinking"
+          ]
+        },
+        {
+          "id": "merge-two-sorted-streams",
+          "type": "dsa",
+          "title": "Merge two sorted number lists",
+          "tags": [
+            "dsa",
+            "algorithms",
+            "coding-interviews",
+            "data-structures"
+          ]
+        },
+        {
+          "id": "bookmark-api-blank-page",
+          "type": "system-design",
+          "title": "Bookmark API: Sunday blank-page design combining the week",
+          "tags": [
+            "system-design",
+            "api-design",
+            "databases",
+            "backend"
+          ]
+        },
+        {
+          "id": "ai-model-tradeoffs-numbers",
+          "type": "brief",
+          "title": "Choosing an AI model by the numbers: cost, latency, and quality",
+          "tags": [
+            "ai-engineering",
+            "llm-systems",
+            "inference-optimization",
+            "critical-thinking"
+          ]
+        },
+        {
+          "id": "radar-infire-rust-inference",
+          "type": "tech-radar",
+          "title": "Cloudflare open-sources Infire, an LLM inference engine written in Rust",
+          "tags": [
+            "llm-inference",
+            "model-serving",
+            "open-source",
+            "ai-platform"
+          ]
+        },
+        {
+          "id": "radar-meta-ohttp-privacy",
+          "type": "tech-radar",
+          "title": "Oblivious HTTP (OHTTP) at Meta: separating user identity from requests",
+          "tags": [
+            "networking",
+            "security",
+            "distributed-systems",
+            "backend"
+          ]
+        },
+        {
+          "id": "radar-postgres-minor-schedule",
+          "type": "tech-radar",
+          "title": "PostgreSQL moves to a predictable every-two-months minor release schedule",
+          "tags": [
+            "databases",
+            "sql",
+            "devops",
+            "security"
+          ]
+        },
+        {
+          "id": "drill-dsa-patterns",
+          "type": "drill",
+          "title": "Name the pattern: six plain-word picks",
+          "tags": [
+            "dsa",
+            "coding-interviews",
+            "pattern-recognition"
+          ]
+        },
+        {
+          "id": "scenario-bookmark-slowdown",
+          "type": "scenario",
+          "title": "Your bookmark list endpoint hit 900 ms at p99. What do you check first?",
+          "tags": [
+            "system-design",
+            "databases",
+            "backend",
+            "system-design-interviews"
+          ]
+        },
+        {
+          "id": "cards-recall",
+          "type": "cards",
+          "title": "Weekly recall: the whole rebuild week in 9 cards",
+          "tags": [
+            "system-design",
+            "algorithms",
+            "databases",
+            "memory"
+          ]
+        },
+        {
+          "id": "game-memory",
+          "type": "game",
+          "title": "Memory Grid",
+          "tags": [
+            "memory",
+            "pattern-recognition"
+          ],
+          "gameId": "memory-grid"
+        }
+      ]
+    },
+    {
       "date": "2026-12-12",
       "editionNumber": 12,
       "headline": "Write the edge cases first: Saturday no-AI coding",

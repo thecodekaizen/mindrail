@@ -1,0 +1,1214 @@
+{
+  "schemaVersion": "1",
+  "editionNumber": 13,
+  "date": "2026-12-13",
+  "publishedAt": "2026-12-13T10:15:00+05:30",
+  "headline": "Sketch the system first: Sunday blank-page design & weekly review",
+  "dek": "Day four of the rebuild. Today's Sunday session ties the week together: compare options with plain numbers, sketch a read-it-later bookmark service from a blank page, merge two sorted lists with two pointers, and scan the weekly Tech Radar.",
+  "theme": "Rebuild, level 1–2: stating trade-offs with numbers, two pointers on sorted streams, blank-page API + table design, and weekly review",
+  "editorNote": "Extending API design, B-tree indexes, and QPS estimation from editions 10–12 (`be-api-design`, `db-indexes-btree`, `sd-estimation`), today's one idea is explaining trade-offs with simple numbers before drawing extra boxes or writing code. Today is Sunday's blank-page design session: grab paper or a blank file and sketch the bookmark API, its table, and its QPS/storage math before opening the lab; then practise two pointers on sorted lists, run the six-question pattern drill, review the whole week's cards, and read the weekly Tech Radar.",
+  "tracks": [
+    "system-design",
+    "backend",
+    "databases",
+    "dsa",
+    "ai-engineering",
+    "coding-interviews"
+  ],
+  "sections": [
+    {
+      "id": "tradeoffs-by-the-numbers",
+      "title": "Explaining trade-offs: options, constraints, and numbers",
+      "summary": "A clear design answer names two real options, picks the one that fits today's numbers, and states what signal would tell you to change your mind later.",
+      "estimatedMinutes": 8,
+      "difficulty": "beginner",
+      "tags": [
+        "system-design",
+        "backend",
+        "system-design-interviews",
+        "critical-thinking"
+      ],
+      "learningObjectives": [
+        "Defend a technical choice in three steps: options, deciding constraint, and watch signal",
+        "Use QPS and storage math to reject premature caches or sharding",
+        "Define core terms used across today's two-pointer, API, and pattern exercises"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "comm-tradeoffs",
+        "sd-estimation"
+      ],
+      "objectiveIds": [
+        "comm-tradeoffs-defend",
+        "sd-estimation-qps"
+      ],
+      "type": "concept",
+      "kicker": "Concept of the Day",
+      "blocks": [
+        {
+          "type": "terms",
+          "items": [
+            {
+              "term": "Trade-off",
+              "definition": "Choosing between two options where gaining one benefit (like faster reads) costs something else (like extra memory or slower writes)."
+            },
+            {
+              "term": "Deciding constraint",
+              "definition": "The main limit right now — such as queries per second, latency, memory, or data freshness — that determines which option wins."
+            },
+            {
+              "term": "Two pointers",
+              "definition": "Tracking two index positions (moving across two sorted lists, or inward from both ends of one list) to scan data in `O(n)` time."
+            },
+            {
+              "term": "Sorted stream",
+              "definition": "A list of items already arranged from smallest to largest, so the next item you inspect is predictable without re-sorting."
+            },
+            {
+              "term": "Composite index",
+              "definition": "A B-tree index on two or more columns in a fixed order, like `(user_id, created_at)`, so filtering by the first column lets you read the second in order."
+            },
+            {
+              "term": "Cursor",
+              "definition": "A marker (such as the last item's timestamp or ID) passed to an API so it can jump straight to the next page instead of skipping thousands of earlier rows."
+            },
+            {
+              "term": "Interval",
+              "definition": "A `[start, end]` range, such as a meeting slot or time window, where problems often ask to merge overlaps."
+            },
+            {
+              "term": "Prefix sum",
+              "definition": "A running total kept from index `0` up to each position so you can compute any contiguous slice's sum in `O(1)` time, even with negative numbers."
+            }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": "When someone asks \"Should we add a cache here?\" or \"Should we use an array or a hash map?\", saying \"it depends\" sounds vague. A strong engineer answers with a **trade-off** anchored in numbers: **here are the options, here is the deciding constraint, and here is what we will watch to know if we chose wrong.**\n\nSuppose a small bookmark API gets `12` reads per second on average (`60` at peak) and stores `18 GB` per year. You *could* put Redis in front of PostgreSQL on day one, or you could keep one PostgreSQL instance with a good **composite index**. At `60` reads per second, one database handles the load easily in memory, and skipping Redis avoids stale reads and an extra service to run. If read traffic grows 100x later and database CPU climbs past 70%, *then* your watch signal fires and you add the cache."
+        },
+        {
+          "type": "visualization",
+          "viz": {
+            "kind": "sequence",
+            "caption": "The three-step trade-off loop for blank-page system design.",
+            "actors": [
+              "Options",
+              "Numbers",
+              "Watch Signal"
+            ],
+            "steps": [
+              {
+                "from": 0,
+                "to": 1,
+                "label": "Compare two real choices",
+                "note": "Example: single indexed Postgres table vs Postgres + Redis cache."
+              },
+              {
+                "from": 1,
+                "to": 1,
+                "label": "Check deciding constraint",
+                "note": "60 peak reads/sec and 18 GB/year fit comfortably on one DB."
+              },
+              {
+                "from": 1,
+                "to": 2,
+                "label": "Pick simpler option + name trigger",
+                "note": "Start with one DB; add a cache only if DB CPU > 70% or p99 > 100 ms."
+              },
+              {
+                "from": 2,
+                "to": 0,
+                "label": "Revisit when numbers shift",
+                "note": "You know ahead of time when the alternative would win."
+              }
+            ]
+          }
+        },
+        {
+          "type": "comparison",
+          "caption": "Three common week-one design trade-offs, judged by their deciding constraints.",
+          "columns": [
+            "Decision",
+            "Simpler option wins when",
+            "Alternative wins when"
+          ],
+          "rows": [
+            [
+              "One indexed DB vs DB + Cache",
+              "Peak reads are under a few hundred QPS and fit in DB RAM",
+              "Repeated hot reads saturate DB CPU and slight staleness is fine"
+            ],
+            [
+              "Composite `(user_id, created_at)` index vs extra single indexes",
+              "Queries always filter by `user_id` and sort by `created_at`",
+              "Queries filter by `created_at` globally without a `user_id`"
+            ],
+            [
+              "`Cursor` pagination vs `OFFSET` pagination",
+              "Lists grow large and users scroll past page 1",
+              "Tiny tables (<1,000 rows) needing arbitrary page-number jumps"
+            ]
+          ]
+        },
+        {
+          "type": "callout",
+          "tone": "insight",
+          "title": "How to state a trade-off out loud in 30 seconds",
+          "text": "Use this template in design interviews: \"We could do A or B. Given our numbers (`60` peak QPS, `18 GB/year`), A is simpler and fast enough. B costs extra moving parts now, so I'd only switch to B if we see database CPU cross `70%` or p99 read latency climb above `100 ms`.\""
+        },
+        {
+          "type": "quiz",
+          "id": "tradeoff-q1",
+          "question": "Your new service gets 10 writes/sec and 40 reads/sec at peak, and stores 5 GB/year. A teammate proposes sharding the database across 4 servers right away. What is the clearest trade-off answer?",
+          "options": [
+            "Shard across 4 servers now so we never have to migrate later",
+            "Keep 1 database for now: 50 total peak QPS and 5 GB fit on one box, while sharding adds operational complexity we don't need yet; revisit if single-node storage or writes near capacity",
+            "Add a message queue in front of every read query so traffic is smooth"
+          ],
+          "answer": 1,
+          "explanation": "50 peak QPS and 5 GB/year are tiny for a single database. Starting with one box avoids cross-shard complexity while naming the exact growth signal that would justify sharding later."
+        },
+        {
+          "type": "quiz",
+          "id": "tradeoff-q2",
+          "question": "Users fetch their 20 newest saved links with `WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`. Which composite index order lets the database jump straight to that user's newest rows?",
+          "options": [
+            "`(user_id, created_at DESC)`",
+            "`(created_at DESC, user_id)`",
+            "`(url, tag)`"
+          ],
+          "answer": 0,
+          "explanation": "Putting `user_id` first groups all of one user's rows together in the B-tree, and `created_at DESC` sorts them newest-first inside that slice so `LIMIT 20` stops after 20 entries."
+        }
+      ]
+    },
+    {
+      "id": "merge-two-sorted-streams",
+      "title": "Merge two sorted number lists",
+      "summary": "Combine two already-sorted lists into one sorted list in a single pass using two pointers — no re-sorting needed.",
+      "estimatedMinutes": 12,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "algorithms",
+        "coding-interviews",
+        "data-structures"
+      ],
+      "learningObjectives": [
+        "Walk two sorted inputs together using two indices in O(n + m) time",
+        "Handle unequal lengths, empty lists, duplicates, and negative numbers cleanly"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "dsa-two-pointers",
+        "dsa-complexity"
+      ],
+      "objectiveIds": [
+        "dsa-two-pointers-recognise",
+        "dsa-two-pointers-implement"
+      ],
+      "type": "dsa",
+      "problem": {
+        "statement": "You are given two lists of whole numbers, `a` and `b`. Both lists are already sorted from smallest to largest.\n\nReturn **one new list** that contains all numbers from `a` and `b` in sorted order (keeping any duplicate values). Because both inputs are already sorted, walk them with **two pointers** in one pass instead of calling `.sort()`.",
+        "constraints": [
+          "0 ≤ a.length, b.length ≤ 50,000",
+          "Both `a` and `b` are sorted in non-decreasing order",
+          "Numbers may be negative, zero, or duplicated",
+          "Aim for O(n + m) time where n = a.length and m = b.length"
+        ],
+        "examples": [
+          {
+            "input": "a = [1, 3, 5], b = [2, 4, 6]",
+            "output": "[1, 2, 3, 4, 5, 6]",
+            "explanation": "Each step picks the smaller front value between pointer i (in a) and pointer j (in b)."
+          },
+          {
+            "input": "a = [1, 2, 2], b = [2, 3]",
+            "output": "[1, 2, 2, 2, 3]",
+            "explanation": "Duplicates from both lists are kept in sorted order."
+          },
+          {
+            "input": "a = [], b = [-5, 0]",
+            "output": "[-5, 0]",
+            "explanation": "When one list is empty, the remaining elements of the other list are copied over."
+          }
+        ],
+        "patterns": [
+          "Two pointers"
+        ],
+        "hints": [
+          "Start by listing edge cases: one list empty, both empty, different lengths, duplicates across both lists, and negative numbers.",
+          "Create two index pointers, `i = 0` for `a` and `j = 0` for `b`, plus an empty `result` array.",
+          "While both `i < a.length` and `j < b.length` are true, compare `a[i]` and `b[j]`. Push the smaller value to `result` and advance only that pointer by `1`.",
+          "Once the main loop stops, at most one list still has leftover elements at the end. Use two small `while` loops to append any remaining items from `a` or `b`.",
+          "Each element is pushed to `result` exactly once, so total work is `O(n + m)` rather than `O((n + m) log(n + m))`."
+        ],
+        "functionName": "mergeSortedLists",
+        "params": [
+          "a",
+          "b"
+        ],
+        "starterCode": "function mergeSortedLists(a, b) {\n  // return a single sorted array containing all items from a and b\n  return [];\n}",
+        "tests": [
+          {
+            "args": [
+              [
+                1,
+                3,
+                5
+              ],
+              [
+                2,
+                4,
+                6
+              ]
+            ],
+            "expected": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "label": "interleaved sorted lists"
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                2
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "expected": [
+              1,
+              2,
+              2,
+              2,
+              3
+            ],
+            "label": "duplicates across both lists"
+          },
+          {
+            "args": [
+              [],
+              [
+                -5,
+                0
+              ]
+            ],
+            "expected": [
+              -5,
+              0
+            ],
+            "label": "first list empty with negatives"
+          },
+          {
+            "args": [
+              [
+                4,
+                7
+              ],
+              []
+            ],
+            "expected": [
+              4,
+              7
+            ],
+            "label": "second list empty"
+          },
+          {
+            "args": [
+              [],
+              []
+            ],
+            "expected": [],
+            "label": "both lists empty"
+          },
+          {
+            "args": [
+              [
+                10
+              ],
+              [
+                1,
+                2,
+                3,
+                20,
+                30
+              ]
+            ],
+            "expected": [
+              1,
+              2,
+              3,
+              10,
+              20,
+              30
+            ],
+            "label": "unequal lengths with tail leftover"
+          }
+        ]
+      },
+      "solution": {
+        "approach": "Use pointer `i = 0` for `a` and pointer `j = 0` for `b`. Because both arrays are already sorted, the overall smallest unused number must sit at either `a[i]` or `b[j]`. While both pointers are inside their arrays, append `a[i]` if `a[i] <= b[j]` (and increment `i`), otherwise append `b[j]` (and increment `j`). When one array runs out, copy the remaining tail of the other array.",
+        "code": "function mergeSortedLists(a, b) {\n  const result = [];\n  let i = 0;\n  let j = 0;\n\n  while (i < a.length && j < b.length) {\n    if (a[i] <= b[j]) {\n      result.push(a[i]);\n      i += 1;\n    } else {\n      result.push(b[j]);\n      j += 1;\n    }\n  }\n\n  while (i < a.length) {\n    result.push(a[i]);\n    i += 1;\n  }\n\n  while (j < b.length) {\n    result.push(b[j]);\n    j += 1;\n  }\n\n  return result;\n}",
+        "time": "O(n + m)",
+        "space": "O(n + m)",
+        "alternatives": [
+          {
+            "name": "Concatenate and sort",
+            "time": "O((n + m) log(n + m))",
+            "space": "O(n + m)",
+            "note": "Combining `[...a, ...b].sort((x, y) => x - y)` throws away the fact that both lists were already sorted."
+          },
+          {
+            "name": "Min-heap for k sorted streams",
+            "time": "O((n + m) log k)",
+            "space": "O(k + n + m)",
+            "note": "When merging `k` sorted streams instead of 2, a size-`k` min-heap generalizes this two-pointer step."
+          }
+        ],
+        "mistakes": [
+          "Forgetting the two cleanup loops after `while (i < a.length && j < b.length)`, which drops the leftover tail of the longer list.",
+          "Using JavaScript's default `.sort()` without a comparator, which sorts numbers alphabetically (`10` before `2`).",
+          "Advancing both `i` and `j` when `a[i] === b[j]`, which accidentally skips one of the duplicate values."
+        ]
+      }
+    },
+    {
+      "id": "bookmark-api-blank-page",
+      "title": "Bookmark API: Sunday blank-page design combining the week",
+      "summary": "Put Big-O, hashing, B-tree indexes, API design, QPS estimation, and trade-offs together by designing a small read-it-later bookmark service from scratch.",
+      "estimatedMinutes": 35,
+      "difficulty": "beginner",
+      "tags": [
+        "system-design",
+        "api-design",
+        "databases",
+        "backend"
+      ],
+      "learningObjectives": [
+        "Turn daily active usage into QPS and one-year storage numbers on a blank page",
+        "Design REST endpoints with cursor pagination and duplicate protection",
+        "Choose a composite B-tree index and defend why one database suffices today"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "be-api-design",
+        "db-indexes-btree",
+        "sd-estimation",
+        "comm-tradeoffs"
+      ],
+      "objectiveIds": [
+        "be-api-design-design",
+        "db-indexes-choose",
+        "sd-estimation-qps",
+        "comm-tradeoffs-defend"
+      ],
+      "type": "system-design",
+      "lab": {
+        "prompt": "Blank-page exercise: sketch this system on paper for 15–20 minutes *before* reading the tabs below. Design a read-it-later bookmark API where `100,000` daily users can save a link (with an optional tag) and list their `20` newest saved links. Write down your QPS/storage estimates, your HTTP endpoints, your table + indexes, and your trade-offs.",
+        "functional": [
+          "Save a bookmark (`url` and optional `tag`) for an authenticated user",
+          "List a user's `20` most recently saved bookmarks, newest first, with cursor pagination",
+          "Prevent duplicate bookmark rows if the same user submits the same URL twice"
+        ],
+        "nonFunctional": [
+          "Save and list endpoints respond in under `100 ms` at p95",
+          "Store 1 year of bookmarks cleanly on a single relational database"
+        ],
+        "capacity": {
+          "writesPerDay": 100000,
+          "readWriteRatio": 10,
+          "bytesPerRecord": 500,
+          "retentionYears": 1,
+          "peakFactor": 5,
+          "note": "Mental math check: 100,000 saves/day divided by 86,400 seconds/day (~100,000) is ~1 write/sec average (~5 writes/sec at 5x peak). With 10 list reads per write (1,000,000 reads/day), reads are ~12/sec average (~60/sec at 5x peak). Storage: 100,000 rows/day x 500 bytes = 50 MB/day, or ~18 GB/year (plus ~6 GB for B-tree indexes). Total ~24 GB and ~65 peak QPS fit comfortably on one PostgreSQL instance."
+        },
+        "stages": [
+          {
+            "id": "core",
+            "label": "Core",
+            "description": "Client app, load balancer, stateless API service, and one PostgreSQL database with a composite index."
+          }
+        ],
+        "nodes": [
+          {
+            "id": "client",
+            "label": "Web / Mobile App",
+            "kind": "client",
+            "stage": "core",
+            "x": 10,
+            "y": 50,
+            "responsibility": "Saves links and requests pages of 20 newest bookmarks.",
+            "details": [
+              "Sends `POST /bookmarks` with `{ url, tag }`.",
+              "Passes `cursor` from the previous response to load older bookmarks."
+            ]
+          },
+          {
+            "id": "lb",
+            "label": "Load Balancer",
+            "kind": "edge",
+            "stage": "core",
+            "x": 36,
+            "y": 50,
+            "responsibility": "Terminates HTTPS and routes traffic across API instances.",
+            "details": [
+              "Forwards ~65 peak QPS evenly to stateless API servers.",
+              "Keeps health checks active so an unhealthy API process is bypassed."
+            ]
+          },
+          {
+            "id": "api",
+            "label": "Bookmark API",
+            "kind": "service",
+            "stage": "core",
+            "x": 62,
+            "y": 50,
+            "responsibility": "Validates URLs, computes `url_hash`, and runs indexed queries.",
+            "details": [
+              "Hashes the normalized URL into `url_hash` for compact uniqueness checks.",
+              "Returns `201` on new save or `200` with existing bookmark on duplicate submit."
+            ]
+          },
+          {
+            "id": "db",
+            "label": "PostgreSQL DB",
+            "kind": "database",
+            "stage": "core",
+            "x": 88,
+            "y": 50,
+            "responsibility": "Stores bookmarks and serves `O(log n)` sorted slices via B-tree indexes.",
+            "details": [
+              "Composite index `(user_id, created_at DESC, id DESC)` serves newest-first pages in one seek.",
+              "Unique index `(user_id, url_hash)` blocks duplicate saves atomically."
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "lb",
+            "label": "HTTPS (~13 QPS avg, ~65 QPS peak)"
+          },
+          {
+            "from": "lb",
+            "to": "api",
+            "label": "HTTP"
+          },
+          {
+            "from": "api",
+            "to": "db",
+            "label": "SQL (pooled connections)"
+          }
+        ],
+        "flows": [
+          {
+            "id": "save-bookmark",
+            "label": "Save a link",
+            "steps": [
+              {
+                "from": "client",
+                "to": "lb",
+                "label": "POST /bookmarks { url, tag }"
+              },
+              {
+                "from": "lb",
+                "to": "api",
+                "label": "Route to healthy API server"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "INSERT ... ON CONFLICT (user_id, url_hash) DO NOTHING"
+              },
+              {
+                "from": "api",
+                "to": "client",
+                "label": "201 Created (or 200 OK if already saved)"
+              }
+            ]
+          },
+          {
+            "id": "list-bookmarks",
+            "label": "List 20 newest bookmarks",
+            "steps": [
+              {
+                "from": "client",
+                "to": "lb",
+                "label": "GET /bookmarks?limit=20&cursor=2026-12-13T09:00:00Z_942"
+              },
+              {
+                "from": "lb",
+                "to": "api",
+                "label": "Forward request"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Seek (user_id, created_at DESC, id DESC) < cursor, LIMIT 20"
+              },
+              {
+                "from": "api",
+                "to": "client",
+                "label": "200 OK with 20 items + nextCursor"
+              }
+            ]
+          }
+        ],
+        "failures": [
+          {
+            "id": "missing-composite-index",
+            "label": "Table reaches millions of rows without `(user_id, created_at DESC)` index",
+            "affected": [
+              "db",
+              "api"
+            ],
+            "impact": "Listing one user's 20 newest bookmarks scans and sorts thousands of rows, spiking DB CPU and p99 latency.",
+            "mitigation": "Add composite B-tree index `(user_id, created_at DESC, id DESC)` and check the query plan with `EXPLAIN`."
+          },
+          {
+            "id": "duplicate-double-tap",
+            "label": "Mobile client retries `POST /bookmarks` on a flaky network",
+            "affected": [
+              "api",
+              "db"
+            ],
+            "impact": "Without a uniqueness constraint, the same link appears twice in the user's feed.",
+            "mitigation": "Enforce `UNIQUE (user_id, url_hash)` in the database so concurrent or retried saves stay idempotent."
+          }
+        ],
+        "api": [
+          {
+            "method": "POST",
+            "path": "/bookmarks",
+            "description": "Save a URL with an optional tag for the signed-in user.",
+            "example": "{ \"url\": \"https://example.com/post\", \"tag\": \"databases\" } → 201 { \"id\": 942, \"createdAt\": \"2026-12-13T09:00:00Z\" }"
+          },
+          {
+            "method": "GET",
+            "path": "/bookmarks",
+            "description": "Return up to `limit` (default 20) newest bookmarks before `cursor`.",
+            "example": "GET /bookmarks?limit=20 → { \"items\": [...], \"nextCursor\": \"2026-12-13T09:00:00Z_942\" }"
+          }
+        ],
+        "dataModel": [
+          {
+            "name": "bookmarks",
+            "note": "Primary key `id`, unique index on `(user_id, url_hash)` for deduplication, and composite index `(user_id, created_at DESC, id DESC)` for fast cursor paging.",
+            "fields": [
+              {
+                "name": "id",
+                "type": "bigserial (primary key)"
+              },
+              {
+                "name": "user_id",
+                "type": "bigint"
+              },
+              {
+                "name": "url",
+                "type": "text"
+              },
+              {
+                "name": "url_hash",
+                "type": "bytea / char(64)"
+              },
+              {
+                "name": "tag",
+                "type": "text (nullable)"
+              },
+              {
+                "name": "created_at",
+                "type": "timestamptz"
+              }
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "id": "dedup-hash-vs-raw-url",
+            "question": "How should we enforce one save per URL per user when URLs can be 2,000+ characters long?",
+            "options": [
+              {
+                "label": "Store a fixed-size `url_hash` (SHA-256) and put a unique index on `(user_id, url_hash)`",
+                "verdict": "strong",
+                "feedback": "B-tree index entries stay small and fixed-width, keeping index size and write cost low even on very long URLs."
+              },
+              {
+                "label": "Put a unique B-tree index directly on `(user_id, url)`",
+                "verdict": "workable",
+                "feedback": "Works for short URLs, but long query-string URLs bloat the B-tree index and can even hit index-row size limits."
+              },
+              {
+                "label": "Run a `SELECT` in application code before `INSERT`, with no unique constraint",
+                "verdict": "weak",
+                "feedback": "Two quick taps or retries race past the `SELECT` and insert duplicate rows."
+              }
+            ]
+          },
+          {
+            "id": "cursor-vs-offset",
+            "question": "How should `GET /bookmarks` fetch page 2, 3, and beyond?",
+            "options": [
+              {
+                "label": "Keyset cursor pagination using `(created_at, id)` of the last seen item",
+                "verdict": "strong",
+                "feedback": "Uses the `(user_id, created_at DESC, id DESC)` B-tree directly in `O(log n)` time regardless of page depth, and prevents duplicate items when a user saves a new link mid-scroll."
+              },
+              {
+                "label": "`OFFSET 20 * page` pagination",
+                "verdict": "workable",
+                "feedback": "Simple for shallow pages, but gets slower as `OFFSET` grows because the DB must scan and discard skipped rows, and new inserts shift items across pages."
+              },
+              {
+                "label": "Return all bookmarks for the user and slice in JavaScript",
+                "verdict": "weak",
+                "feedback": "Sending thousands of rows over the network on every load wastes bandwidth and memory."
+              }
+            ]
+          }
+        ],
+        "bottlenecks": [
+          "At 65 peak QPS and ~24 GB/year, a single PostgreSQL database is far from saturated. The first bottleneck you would hit as users grow is unindexed scans if queries filter by optional `tag` without a matching index."
+        ],
+        "tradeoffs": [
+          {
+            "choice": "One PostgreSQL database without Redis caching on day one",
+            "pro": "Zero cache invalidation bugs when users save or delete a link, and much simpler operations at 60 peak reads/sec.",
+            "con": "If read traffic grows 100x later, you will eventually add a read replica or short-TTL cache."
+          },
+          {
+            "choice": "Adding `(user_id, created_at DESC, id DESC)` plus `(user_id, url_hash)` indexes",
+            "pro": "Fast `O(log n)` feeds and atomic duplicate protection.",
+            "con": "Every write updates 3 B-trees (primary key + 2 secondary indexes), which is easy at 5 peak writes/sec but worth watching if writes spike."
+          }
+        ],
+        "interviewPoints": [
+          "Always do QPS (`writes / 86,400`) and 1-year storage math before adding caches, queues, or shards.",
+          "Include `id` as a tiebreaker in `(user_id, created_at DESC, id DESC)` so cursor pagination stays deterministic when two saves share a timestamp."
+        ]
+      }
+    },
+    {
+      "id": "ai-model-tradeoffs-numbers",
+      "title": "Choosing an AI model by the numbers: cost, latency, and quality",
+      "summary": "The same trade-off framework from backend design applies to LLMs: compare a fast, cheaper model against a frontier flagship using your actual constraint and eval signal.",
+      "estimatedMinutes": 5,
+      "difficulty": "beginner",
+      "tags": [
+        "ai-engineering",
+        "llm-systems",
+        "inference-optimization",
+        "critical-thinking"
+      ],
+      "learningObjectives": [
+        "Apply the options → deciding constraint → watch signal template when selecting an LLM",
+        "Estimate how a 10x per-task cost gap changes monthly spend on a real request volume"
+      ],
+      "sources": [
+        {
+          "title": "GPT-6.3 Astra",
+          "url": "https://simonwillison.net/2026/Dec/11/gpt-63-astra",
+          "publisher": "Simon Willison",
+          "publishedAt": "2026-12-11"
+        }
+      ],
+      "conceptIds": [
+        "ai-llm-fundamentals",
+        "comm-tradeoffs"
+      ],
+      "objectiveIds": [
+        "ai-llm-limits",
+        "comm-tradeoffs-defend"
+      ],
+      "type": "brief",
+      "blocks": [
+        {
+          "type": "prose",
+          "text": "Picking an LLM for a product feature works just like picking a database setup: default to the simplest, cheapest option that clears your bar, and name what would make you switch.\n\nIn a December 2026 roundup of **GPT-6.3 Astra**, Simon Willison notes that on Terminal-Bench 4.1 it scored higher than Claude Fable 5.2 at **one-tenth of Fable's cost per task**, while Artificial Analysis still rated Fable 5.2 Max one point higher overall. For an engineer building a feature, that kind of split is normal: one model leads slightly on peak capability, while another costs far less per request."
+        },
+        {
+          "type": "callout",
+          "tone": "analogy",
+          "title": "Mental math on cost per task",
+          "text": "Suppose your feature handles `10,000` user tasks a day (`~300,000` a month). A `10x` difference in cost per task (for example, `$0.01` vs `$0.001` per task in an illustrative budget) is the difference between `$3,000/month` and `$300/month`. Just like QPS math tells you whether you need a second database, simple task-volume math tells you when to start with the cheaper model and test whether it meets your quality floor."
+        },
+        {
+          "type": "quiz",
+          "id": "ai-tradeoff-q1",
+          "question": "You are shipping a bookmark auto-tagger handling 50,000 requests/day. Model A costs 10x less per request than Model B, and both score within 1 point on public benchmarks. What is the best engineering move?",
+          "options": [
+            "Ship Model B everywhere because public benchmarks rate it 1 point higher",
+            "Test Model A on 100 real examples from your app first; ship Model A if it clears your accuracy bar, and watch user tag-edit rate to know if harder cases need Model B",
+            "Fine-tune your own model before collecting any real user inputs"
+          ],
+          "answer": 1,
+          "explanation": "Name the options (Model A vs Model B), test against your deciding constraints (cost at 50k/day and accuracy on real bookmarks), and track a concrete watch signal (user edit rate)."
+        }
+      ]
+    },
+    {
+      "id": "radar-infire-rust-inference",
+      "title": "Cloudflare open-sources Infire, an LLM inference engine written in Rust",
+      "summary": "Cloudflare released Infire as an open-source reference implementation in Rust, highlighting disaggregated prefill over RDMA for higher GPU efficiency.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "llm-inference",
+        "model-serving",
+        "open-source",
+        "ai-platform"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Open-sourcing Infire: Lessons from building an inference engine in Rust",
+          "url": "https://blog.cloudflare.com/open-sourcing-infire",
+          "publisher": "Cloudflare Blog",
+          "publishedAt": "2026-12-11"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Inference engines are systems software: reading a Rust reference implementation shows how memory layout, network transfers (RDMA), and separating heavy prompt-reading work (prefill) from token generation affect GPU utilization.",
+      "takeaways": [
+        "Cloudflare built Infire in Rust with disaggregated prefill over RDMA to improve GPU efficiency.",
+        "Cloudflare reports up to 44% faster prefill than SGLang on Kimi K2.7 Code in their benchmarks.",
+        "Open-sourced as a reference implementation alongside engineering lessons from building it."
+      ],
+      "relatedConcepts": [
+        "Systems programming in Rust",
+        "Prefill vs decode",
+        "GPU utilization"
+      ]
+    },
+    {
+      "id": "radar-meta-ohttp-privacy",
+      "title": "Oblivious HTTP (OHTTP) at Meta: separating user identity from requests",
+      "summary": "Meta describes using Oblivious HTTP in select WhatsApp and Messenger features so no single server can link a user's network identity to their request payload.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "networking",
+        "security",
+        "distributed-systems",
+        "backend"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Oblivious HTTP (OHTTP): Raising the Bar for Privacy at Meta",
+          "url": "https://engineering.fb.com/2026/12/10/security/oblivious-http-ohttp-raising-the-bar-for-privacy-at-meta",
+          "publisher": "Engineering at Meta",
+          "publishedAt": "2026-12-10"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Even over HTTPS, the server handling your request normally sees both your IP address and your encrypted payload once decrypted. OHTTP splits trust across a relay and a target server so neither party sees both.",
+      "takeaways": [
+        "Meta uses Oblivious HTTP (OHTTP) for select features in WhatsApp and Messenger.",
+        "Separates user identity (network metadata) from the actual request content across parties.",
+        "Helps ensure no single party — including Meta or third parties — holds both pieces together."
+      ],
+      "relatedConcepts": [
+        "HTTP & TLS",
+        "Relay proxies",
+        "Privacy by design"
+      ]
+    },
+    {
+      "id": "radar-postgres-minor-schedule",
+      "title": "PostgreSQL moves to a predictable every-two-months minor release schedule",
+      "summary": "Starting in February 2027, the PostgreSQL Global Development Group will ship minor bug-fix and security releases on the second Thursday of every even-numbered month.",
+      "estimatedMinutes": 3,
+      "tags": [
+        "databases",
+        "sql",
+        "devops",
+        "security"
+      ],
+      "learningObjectives": [],
+      "sources": [
+        {
+          "title": "Changes to the PostgreSQL Minor Release Schedule",
+          "url": "https://postgresql.org/about/news/changes-to-the-postgresql-minor-release-schedule-3482",
+          "publisher": "PostgreSQL News",
+          "publishedAt": "2026-12-11"
+        }
+      ],
+      "type": "tech-radar",
+      "label": "new",
+      "whyItMatters": "Minor PostgreSQL updates deliver bug fixes and security patches without format-breaking upgrades; a predictable six-times-a-year cadence makes maintenance windows easier to automate.",
+      "takeaways": [
+        "Takes effect in February 2027 on the second Thursday of even-numbered months (Feb, Apr, Jun, Aug, Oct, Dec).",
+        "Increases minor-release frequency compared to the previous quarterly schedule.",
+        "Gives backend and ops teams fixed dates to plan rolling database patch windows."
+      ],
+      "relatedConcepts": [
+        "PostgreSQL operations",
+        "Patch cadence",
+        "Security maintenance"
+      ]
+    },
+    {
+      "id": "drill-dsa-patterns",
+      "title": "Name the pattern: six plain-word picks",
+      "summary": "Six quick recognition reps across intervals, prefix sums, tree traversal, binary search, two pointers, and sliding windows.",
+      "estimatedMinutes": 6,
+      "difficulty": "beginner",
+      "tags": [
+        "dsa",
+        "coding-interviews",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [
+        "Pick the right pattern from plain-word clues like sorted order, intervals, or negative numbers",
+        "Distinguish sliding window (non-negative) from prefix sums (negatives allowed)"
+      ],
+      "sources": [],
+      "type": "drill",
+      "domain": "dsa-patterns",
+      "instructions": "Choose the pattern that best fits each problem's clues and constraints. Notice whether negatives are allowed, whether the input is sorted, and whether items are intervals or tree nodes.",
+      "items": [
+        {
+          "id": "merge-calendar-meetings",
+          "prompt": "Given a list of meeting `[start, end]` intervals, combine any meetings that overlap and return the merged list. `n ≤ 100,000`.",
+          "options": [
+            "Intervals (sort by start time)",
+            "Sliding window",
+            "Binary search"
+          ],
+          "answer": 0,
+          "pattern": "intervals",
+          "signal": "`[start, end]` intervals and \"combine any that overlap\".",
+          "trap": "Sliding window works on contiguous elements in one sequence, not arbitrary `[start, end]` pairs that may arrive out of order.",
+          "explanation": "Sort the intervals by `start`, then walk left to right: if the next meeting starts at or before the current end, extend the end; otherwise start a new merged interval. `O(n log n)`."
+        },
+        {
+          "id": "subarrays-sum-with-negatives",
+          "prompt": "Count how many **contiguous ranges** in a list add up to exactly `k`. Numbers **can be negative or zero**. `n ≤ 50,000`.",
+          "options": [
+            "Sliding window",
+            "Prefix sums with a hash map",
+            "Two pointers from the ends"
+          ],
+          "answer": 1,
+          "pattern": "prefix-sum",
+          "signal": "Contiguous ranges summing to `k` where **numbers can be negative**.",
+          "trap": "Sliding window fails when negatives are allowed because shrinking the window can actually *increase* the sum instead of lowering it.",
+          "explanation": "Track running `prefix` sums in a map (`{ 0: 1 }` initially). At each step, `map.get(prefix - k)` counts earlier starts whose slice sums to `k`. `O(n)` time and space."
+        },
+        {
+          "id": "tree-level-averages",
+          "prompt": "Given the root of a binary tree, return the average value of the nodes on **each level** (depth 0, depth 1, depth 2, ...). `n ≤ 10,000`.",
+          "options": [
+            "Binary search",
+            "Intervals",
+            "Tree DFS / BFS"
+          ],
+          "answer": 2,
+          "pattern": "tree-traversal",
+          "signal": "A binary tree asking for nodes grouped by **each level**.",
+          "trap": "Binary search needs a flat sorted list; a tree is linked parent-to-child nodes.",
+          "explanation": "Use a queue for breadth-first search (BFS): loop `levelSize = queue.length` items per depth, sum their values, and enqueue their children. `O(n)` time."
+        },
+        {
+          "id": "sorted-insert-position",
+          "prompt": "Given a **sorted** list of unique IDs and a new ID `target`, return the index where `target` is found or where it should be inserted to keep the list sorted, in **`O(log n)` time**. `n ≤ 100,000`.",
+          "options": [
+            "Hash map / set",
+            "Binary search",
+            "Fast and slow pointers"
+          ],
+          "answer": 1,
+          "pattern": "binary-search",
+          "signal": "**Sorted** list and **`O(log n)` time**.",
+          "trap": "A hash map takes `O(n)` time just to build and does not track sorted insert positions.",
+          "explanation": "Keep `left = 0` and `right = n - 1`. When the loop ends without an exact match, `left` sits right at the insertion index. `O(log n)` time, `O(1)` space."
+        },
+        {
+          "id": "dedup-sorted-in-place",
+          "prompt": "Given a **sorted** list of numbers, remove duplicates **in place** using **`O(1)` extra memory** and return the count of unique items. `n ≤ 100,000`.",
+          "options": [
+            "Hash map / set",
+            "Prefix sums",
+            "Two pointers"
+          ],
+          "answer": 2,
+          "pattern": "two-pointers",
+          "signal": "**Sorted** list, modify **in place**, and **`O(1)` extra memory**.",
+          "trap": "A hash set uses `O(n)` extra memory, which breaks the constant-space rule.",
+          "explanation": "Use `write` for the next unique slot and `read` to scan forward. Whenever `nums[read] !== nums[write - 1]`, copy `nums[read]` to `nums[write]` and increment `write`. `O(n)` time, `O(1)` space."
+        },
+        {
+          "id": "max-sum-k-days",
+          "prompt": "Given a list of **non-negative** daily visitor counts and a window size `k`, find the **maximum total visitors** over any `k` consecutive days. `n ≤ 100,000`.",
+          "options": [
+            "Sliding window",
+            "Intervals",
+            "Tree DFS / BFS"
+          ],
+          "answer": 0,
+          "pattern": "sliding-window",
+          "signal": "A fixed-size **`k` consecutive** slice asking for the maximum sum.",
+          "trap": "Re-summing `k` items at every index takes `O(n · k)`, which is too slow when `k = 50,000`.",
+          "explanation": "Compute the first `k` days once, then slide one day right: add `nums[i]` and subtract `nums[i - k]`. `O(n)` time, `O(1)` space."
+        }
+      ]
+    },
+    {
+      "id": "scenario-bookmark-slowdown",
+      "title": "Your bookmark list endpoint hit 900 ms at p99. What do you check first?",
+      "summary": "Three step-by-step decisions using today's estimation, B-tree index, and trade-off lessons before touching caches or sharding.",
+      "estimatedMinutes": 6,
+      "difficulty": "beginner",
+      "tags": [
+        "system-design",
+        "databases",
+        "backend",
+        "system-design-interviews"
+      ],
+      "learningObjectives": [
+        "Check query execution and index usage before adding infrastructure",
+        "Use B-tree column order and cursor pagination to keep reads fast as tables grow"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "sd-estimation",
+        "db-indexes-btree",
+        "comm-tradeoffs"
+      ],
+      "objectiveIds": [
+        "sd-estimation-qps",
+        "db-indexes-choose",
+        "comm-tradeoffs-defend"
+      ],
+      "type": "scenario",
+      "domain": "system-design",
+      "role": "You own the Bookmark API",
+      "setup": "Three months after launch, the `bookmarks` table has grown to `3,000,000` rows. Traffic is still modest (`40` peak reads/sec, `4` peak writes/sec), yet `GET /bookmarks?limit=20` jumped from `15 ms` to `900 ms` at p99.",
+      "steps": [
+        {
+          "id": "check-query-plan",
+          "situation": "You only have one API instance and one PostgreSQL database. Read QPS is 40/sec.",
+          "question": "What is your first move?",
+          "options": [
+            {
+              "label": "Run `EXPLAIN` on the `GET /bookmarks` SQL query and check database CPU",
+              "verdict": "best",
+              "feedback": "At 40 QPS, a sudden jump to 900 ms on 3M rows usually means a full table scan. Inspecting the query plan shows immediately whether an index is missing."
+            },
+            {
+              "label": "Add a Redis cache in front of PostgreSQL right away",
+              "verdict": "premature",
+              "feedback": "Caching hides a slow database query instead of fixing it — cold misses and new saves still hit the 900 ms scan."
+            },
+            {
+              "label": "Shard the `bookmarks` table across 4 database servers",
+              "verdict": "wrong",
+              "feedback": "40 reads/sec and 3M rows (~1.5 GB) are tiny for one database. Sharding adds huge complexity without fixing the missing index."
+            },
+            {
+              "label": "Double the API server count",
+              "verdict": "reasonable",
+              "feedback": "Cheap to try, but the API servers are just waiting on the database query."
+            }
+          ],
+          "principle": "Check the query plan and numbers before adding new boxes."
+        },
+        {
+          "id": "pick-the-index",
+          "situation": "`EXPLAIN` shows a sequential scan on all `3,000,000` rows for `WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`. The table currently only has the primary key on `(id)`.",
+          "question": "Which change fixes this cleanly?",
+          "options": [
+            {
+              "label": "Add a composite B-tree index on `(user_id, created_at DESC, id DESC)`",
+              "verdict": "best",
+              "feedback": "Filtering by `user_id` first narrows the B-tree to that user's slice, already sorted newest-first, so `LIMIT 20` reads 20 entries and stops. At 4 writes/sec, the extra index write cost is tiny."
+            },
+            {
+              "label": "Add an index on `(created_at DESC)` alone",
+              "verdict": "wrong",
+              "feedback": "Walking newest rows across *all* users still scans lots of other users' rows before finding 20 for `user_id = $1`."
+            },
+            {
+              "label": "Remove `ORDER BY created_at DESC` from SQL and sort in the API",
+              "verdict": "wrong",
+              "feedback": "Without `ORDER BY` in SQL, you still have to load *all* of a user's rows into the API just to find the newest 20."
+            },
+            {
+              "label": "Add a single-column index on `(user_id)` only",
+              "verdict": "reasonable",
+              "feedback": "Much faster than scanning 3M rows, though Postgres still has to sort all of a power user's bookmarks by `created_at` on every read."
+            }
+          ],
+          "principle": "Match composite B-tree index order to equality filters first (`user_id`), then sort order (`created_at DESC`)."
+        },
+        {
+          "id": "deep-pagination",
+          "situation": "Latency drops back to `12 ms`! Later, power users with `5,000` bookmarks scroll deep into their history, and `GET /bookmarks?limit=20&offset=4000` starts slowing down again.",
+          "question": "What should you change in the API?",
+          "options": [
+            {
+              "label": "Switch to cursor pagination using `(created_at, id) < ($cursorTime, $cursorId) LIMIT 20`",
+              "verdict": "best",
+              "feedback": "A cursor lets the B-tree seek straight past the `4,000` earlier rows in `O(log n)` time and avoids shifting items when new bookmarks arrive."
+            },
+            {
+              "label": "Keep `OFFSET`, and cache every page in Redis",
+              "verdict": "premature",
+              "feedback": "Every new bookmark shifts every `OFFSET` page by 1, making cache invalidation messy when a simple SQL cursor solves the root cause."
+            },
+            {
+              "label": "Cap history at 100 bookmarks per user",
+              "verdict": "wrong",
+              "feedback": "You don't need to drop product features when cursor pagination keeps 5,000+ rows fast."
+            }
+          ],
+          "principle": "Use cursor pagination so deep pages stay `O(log n)` instead of scanning and discarding `OFFSET` rows."
+        }
+      ],
+      "debrief": {
+        "chain": [
+          "Check the numbers and `EXPLAIN` plan before adding infrastructure",
+          "Add a composite index `(user_id, created_at DESC, id DESC)` matching filter then sort",
+          "Replace `OFFSET` with a `(created_at, id)` cursor so deep pages stay `O(log n)`",
+          "Name the write-cost trade-off (extra B-tree update per insert) and why it is safe at 4 writes/sec"
+        ],
+        "strongAnswer": "At 40 reads/sec and 3 million rows, one PostgreSQL server is nowhere near its limit, so I'd run `EXPLAIN` before adding Redis or sharding. Seeing a sequential scan, I'd add a composite index on `(user_id, created_at DESC, id DESC)` so Postgres jumps straight to that user's newest 20 rows; the trade-off is slightly slower writes, which is negligible at 4 writes/sec. For power users scrolling deep, I'd switch from `OFFSET` to `(created_at, id)` cursor pagination so page 200 stays as fast as page 1.",
+        "pitfalls": [
+          "Adding Redis or sharding at 40 QPS without checking `EXPLAIN`",
+          "Putting `created_at` before `user_id` in the composite index",
+          "Forgetting `id` as a tiebreaker in cursor pagination"
+        ]
+      }
+    },
+    {
+      "id": "cards-recall",
+      "title": "Weekly recall: the whole rebuild week in 9 cards",
+      "summary": "Review today's trade-offs, two pointers, and cursor pagination alongside editions 10–12 (Big-O, hash maps, binary search, B-trees, edge cases, and QPS math).",
+      "estimatedMinutes": 5,
+      "tags": [
+        "system-design",
+        "algorithms",
+        "databases",
+        "memory"
+      ],
+      "learningObjectives": [
+        "Recall the week's core fundamentals without notes"
+      ],
+      "sources": [],
+      "conceptIds": [
+        "comm-tradeoffs",
+        "dsa-two-pointers",
+        "db-indexes-btree",
+        "be-api-design",
+        "dsa-complexity",
+        "dsa-hashing",
+        "dsa-binary-search",
+        "sd-estimation"
+      ],
+      "type": "cards",
+      "cards": [
+        {
+          "id": "card-tradeoff-template",
+          "kind": "concept",
+          "front": "What three parts make a clear technical trade-off answer?",
+          "back": "Name the options, state the deciding constraint (with numbers), and name the watch signal that tells you when to switch."
+        },
+        {
+          "id": "card-merge-two-pointers",
+          "kind": "pattern",
+          "front": "Why does merging two sorted lists with two pointers take `O(n + m)` instead of `O((n + m) log(n + m))`?",
+          "back": "Because both inputs are already sorted, the next smallest item is always at the front of one of the two pointers."
+        },
+        {
+          "id": "card-composite-order",
+          "kind": "concept",
+          "front": "For `WHERE user_id = $1 ORDER BY created_at DESC`, why must `user_id` come first in the composite index?",
+          "back": "Equality columns first group all of one user's rows together, so `created_at DESC` is already sorted inside that slice."
+        },
+        {
+          "id": "card-cursor-vs-offset",
+          "kind": "tradeoff",
+          "front": "Why does cursor pagination beat `OFFSET` on deep pages?",
+          "back": "`OFFSET` must scan and discard skipped rows, while a cursor seeks directly in `O(log n)` and avoids shifting items when new rows arrive."
+        },
+        {
+          "id": "card-review-bigo-limit",
+          "kind": "number",
+          "front": "Review (Day 1): Roughly when does an `O(n²)` loop start timing out in coding interviews?",
+          "back": "Around `n = 10,000` to `100,000`, where `n²` hits `10^8` to `10^{10}` steps; aim for `O(n)` or `O(n log n)` instead."
+        },
+        {
+          "id": "card-review-hashset",
+          "kind": "pattern",
+          "front": "Review (Day 1): How does a hash set speed up finding duplicates or pair partners in an unsorted list?",
+          "back": "It trades `O(n)` extra memory for `O(1)` expected lookups, turning nested `O(n²)` checks into one `O(n)` pass."
+        },
+        {
+          "id": "card-review-binary-search",
+          "kind": "concept",
+          "front": "Review (Day 2): What condition must hold before binary search can cut the search space in half?",
+          "back": "The input (or yes/no condition) must be sorted/monotonic so checking `mid` safely rules out one whole half."
+        },
+        {
+          "id": "card-review-edge-cases",
+          "kind": "question",
+          "front": "Review (Day 3): What four edge-case shapes should you write down before coding a list problem?",
+          "back": "Empty or 1-item input, duplicate values, negative numbers or zero, and first/last index boundaries (like index `0`)."
+        },
+        {
+          "id": "card-review-qps-rule",
+          "kind": "number",
+          "front": "Review (Day 3): How do you turn daily requests into average QPS in your head?",
+          "back": "Divide by `86,400` seconds/day (about `100,000`): `100,000` requests/day ≈ `1` req/sec average."
+        }
+      ]
+    },
+    {
+      "id": "game-memory",
+      "title": "Memory Grid",
+      "summary": "Quick visual recall warm-up to close out the Sunday review session.",
+      "estimatedMinutes": 4,
+      "difficulty": "beginner",
+      "tags": [
+        "memory",
+        "pattern-recognition"
+      ],
+      "learningObjectives": [],
+      "sources": [],
+      "type": "game",
+      "gameId": "memory-grid",
+      "rounds": 6
+    }
+  ],
+  "upNext": [
+    {
+      "when": "Monday",
+      "topic": "Two pointers from both ends + HTTP and TLS basics",
+      "track": "dsa"
+    },
+    {
+      "when": "Tuesday",
+      "topic": "Processes, threads, and TCP connections: how a request reaches your code",
+      "track": "backend"
+    },
+    {
+      "when": "Wednesday",
+      "topic": "Observability: metrics, logs, traces, and why p99 beats the mean",
+      "track": "distributed-systems"
+    }
+  ],
+  "buildsOn": [
+    "be-api-design",
+    "db-indexes-btree",
+    "sd-estimation"
+  ]
+}
