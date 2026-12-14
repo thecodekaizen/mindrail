@@ -25,6 +25,29 @@
         "ai-evals", "ai-guardrails-injection", "ai-model-routing", "aiinf-kv-cache",
         "fde-discovery", "fde-integration-debugging", "fde-data-boundaries"
       ]
+    },
+    {
+      "id": "foundations-to-ai-systems",
+      "title": "Foundations → AI systems (18 months)",
+      "description": "A long sequence in the order of the 18-month outline in docs/product/FOUNDATIONS_TO_AI_SYSTEMS.md: algorithms, operating systems, networking, databases, distributed systems, reliability, then applied AI, evaluation, security and inference infrastructure.",
+      "trackIds": ["core", "backend-senior", "applied-ai", "ai-infra", "fde"],
+      "assumes": [],
+      "conceptIds": [
+        "dsa-complexity", "dsa-hashing", "dsa-two-pointers", "dsa-sliding-window", "dsa-binary-search", "dsa-heaps-top-k",
+        "dsa-monotonic-deque", "dsa-intervals", "dsa-greedy", "dsa-trees-graphs", "dsa-topological-sort", "dsa-dynamic-programming",
+        "dsa-data-structure-design",
+        "os-threads-processes", "os-concurrency-primitives", "rel-debugging-method",
+        "net-tcp", "net-http-tls", "be-api-design", "be-idempotency", "rel-timeouts-retries",
+        "db-indexes-btree", "db-transactions-isolation", "db-wal-recovery", "db-lsm-trees", "db-bloom-filters", "db-columnar-olap",
+        "ds-partitioning", "ds-consistent-hashing", "ds-rendezvous-hashing", "ds-replication", "ds-consensus-raft",
+        "be-queues-async", "be-backpressure", "ds-cdc-outbox", "ds-event-time", "be-caching", "be-rate-limiting",
+        "sd-estimation", "sd-interview-framework",
+        "rel-observability",
+        "ai-llm-fundamentals", "ai-embeddings-vector-search", "ai-hybrid-search", "ai-rag-architecture", "ai-structured-output-tools",
+        "ai-evals", "ai-guardrails-injection", "ai-model-routing",
+        "aiinf-kv-cache", "aiinf-prefill-decode", "aiinf-batching", "aiinf-speculative-decoding", "aiinf-disaggregated-serving",
+        "comm-tradeoffs", "fde-discovery", "fde-integration-debugging", "fde-data-boundaries"
+      ]
     }
   ],
   "concepts": [
